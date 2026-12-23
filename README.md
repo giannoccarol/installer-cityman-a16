@@ -1,7 +1,15 @@
-# LineageOS 23.2 (Android 16) installer for the Lumia 950 XL (cityman)
+# LineageOS installer for the Lumia 950 XL (cityman) and the Lumia 950 (talkman)
 
-A Windows installer for the unofficial LineageOS 23.2 (Android 16) port to the
-Lumia 950 XL. It follows the [official Android4Lumia950 LK installer](https://github.com/Android4Lumia950/installer/tree/cityman-temp)
+A Windows installer for two unofficial LineageOS ports:
+
+- **Lumia 950 XL**: LineageOS 23.2 (Android 16).
+- **Lumia 950**: no ROM yet. The installer prepares the phone for LineageOS 24.0
+  (Android 17): bootloader, partitions, TWRP, modem and provisioning. See
+  [Lumia 950 (talkman)](#lumia-950-talkman).
+
+This page describes the 950 XL, and the Lumia 950 section what is different there.
+
+It follows the [official Android4Lumia950 LK installer](https://github.com/Android4Lumia950/installer/tree/cityman-temp)
 (branch `cityman-temp`) up to the point where that installer asks you to sideload
 a ROM. From there it uses the Android 16 TWRP instead of flashing the LineageOS 18.1
 kernel: Android 16's installer aborts on the older TWRP kernel (no `MADV_WIPEONFORK`).
@@ -27,10 +35,25 @@ when it is a different one (for example the official LK), before the ROM;
 
 ## Lumia 950 (talkman)
 
-`-Device talkman` uses the same steps for the Lumia 950, with its own LK
-(`lk\talkman\`), TWRP (`twrp\twrp-talkman-a17.img`) and official files (branch `main`,
-commit `be3ed23`, folder `official-talkman\`). **Not tested on a phone yet**, and there is
-no Lumia 950 ROM to install: use `-PrepareOnly`.
+Choose **2** when the installer asks for the phone, or pass `-Device talkman`. The steps
+are the same, with the Lumia 950's own files:
+
+| Folder | File | Where from |
+|---|---|---|
+| `twrp\` | `twrp-talkman-a17.img`, TWRP for Android 17 | [release page](https://github.com/giannoccarol/android_device_msft_talkman/releases) of the device tree |
+| `lk\talkman\` | `emmc_appsboot.mbn` and `lk2nd.img`, LK with the bootloader menu on screen | included in this repository |
+| `official-talkman\` | the official installer, branch `main`, commit [`be3ed23`](https://github.com/Android4Lumia950/installer/commit/be3ed2323e6ab020e9f4e22e21d6f8b32c8b2341) | downloaded by the installer in full mode, or put it there yourself |
+
+There is no Lumia 950 ROM to install yet, so use `-PrepareOnly`: it does everything else,
+and a ROM can be installed later with the Clean mode.
+
+**Tested on one phone**, an RM-1104 (single SIM) with Windows 10 Mobile, on 2026-12-23: the
+three steps below, up to the end of the provisioning. The first one was resumed once with
+`-Resume Modem`, after a fix to the TWRP. LK shows its menu and starts TWRP with
+`fastboot boot` and from the `recovery` partition; in TWRP the screen, touch and adb work.
+The installer ran on Linux with PowerShell 7, so `installer.bat` on Windows has not been
+used with a Lumia 950 yet, and neither has the dual SIM RM-1118. If you try it, please
+report how it went.
 
 | Option | What it does |
 |---|---|
@@ -41,12 +64,20 @@ no Lumia 950 ROM to install: use `-PrepareOnly`.
 In TWRP the installer reads the SoC (`/sys/devices/soc0/soc_id`: 207 for the 950 XL, 251
 for the 950) and stops before erasing anything if it is not the chosen phone.
 
-First install on a Lumia 950 still on Windows:
+First install on a Lumia 950 still on Windows, the way it was tested:
 
 1. `installer.bat -Device talkman -Mode Full -PrepareOnly -OfficialLk`
-2. Phone in the bootloader, `fastboot boot lk\talkman\lk2nd.img` (same build as the LK next to it, only in RAM):
-   the lk2nd menu must show up on screen and fastboot must answer.
-3. Only then `installer.bat -Device talkman -Mode Update -PrepareOnly`.
+2. From TWRP go to the bootloader (Reboot > Bootloader), then
+   `fastboot boot lk\talkman\lk2nd.img` (same code as the LK next to it, only in RAM): the
+   lk2nd menu must show up on screen and fastboot must answer.
+3. Only then `installer.bat -Device talkman -Mode Update -PrepareOnly`, which writes that
+   LK to `aboot`.
+
+Without `-OfficialLk` the first step puts the LK of this repository on EFIESP straight away
+and the other two are not needed. Nobody has done it that way on a Lumia 950 yet.
+
+With this LK `adb reboot recovery` and `fastboot reboot recovery` start the TWRP in the
+`recovery` partition, which does not happen on the 950 XL.
 
 If the Android 17 TWRP does not start, `-Twrp official-talkman\DATA\twrp.img` completes the
 steps with the official one (accepted only with `-PrepareOnly`).
@@ -93,7 +124,7 @@ of `cityman-temp`, the version this installer was checked with.
 
 ## Usage
 
-Double-click `installer.bat` and choose the mode, or pass options:
+Double-click `installer.bat` and choose the phone and the mode, or pass options:
 
 ```
 installer.bat -Mode Update -Rom D:\roms\lineage-23.2-20261030-UNOFFICIAL-cityman.zip
@@ -102,6 +133,9 @@ installer.bat -Mode Update -Rom D:\roms\lineage-23.2-20261030-UNOFFICIAL-cityman
 | Option | Meaning |
 |---|---|
 | `-Mode Full\|Clean\|Update` | skip the menu |
+| `-Device cityman\|talkman` | the phone: `cityman` is the 950 XL (default when `-Mode` is given), `talkman` the 950 |
+| `-Serial <number>` | the phone to work on when several are connected (see below) |
+| `-PrepareOnly`, `-OfficialLk` | see [Lumia 950 (talkman)](#lumia-950-talkman) |
 | `-Rom <zip>` | ROM zip (default: the only `lineage-23.2-*-cityman.zip` in `rom\`) |
 | `-RomSha256 <hash>` | expected SHA-256 of the zip, if there is no `SHA256SUMS` file |
 | `-Gapps <zip>` | GApps zip sideloaded after the ROM (default: the only `.zip` in `gapps\`) |
@@ -116,6 +150,18 @@ installer.bat -Mode Update -Rom D:\roms\lineage-23.2-20261030-UNOFFICIAL-cityman
 The full install asks for administrator rights, as the official installer does.
 Every destructive step waits for you to type a word (`YES`, `ERASE`, `CONTINUE`, `UPDATE`).
 A log of each run is written to `logs\`.
+
+### More than one phone connected
+
+The installer works on one phone and sends every command to its serial number. The other
+phones can stay connected:
+
+- phones already connected when a full install starts are left alone: the one to install is
+  in mass storage mode at that moment;
+- phones of another model are left alone too (it reads the SoC in Android and TWRP, and the
+  model that the LK of this repository gives in fastboot);
+- if more than one phone is left, it lists them with their serial numbers and asks;
+- `-Serial` chooses the phone in advance. adb over Wi-Fi is ignored.
 
 ### Full install, step by step
 
@@ -178,7 +224,7 @@ SHA-256 in `checksums.sha256`, or from TWRP mount `aboot` (vfat) and copy the of
   `DATA\emmc_appsboot.mbn`, and Clean and Update bring it to phones installed earlier.
 - After provisioning, the Android 16 TWRP is booted with `fastboot boot` and the ROM is
   installed by the installer (format, sideload, checks) instead of asking for a
-  LineageOS 18.1 sideload and flashing its kernel. On this phone LK does not start the
+  LineageOS 18.1 sideload and flashing its kernel. On the 950 XL LK does not start the
   `recovery` partition (`fastboot reboot recovery` and `adb reboot recovery` boot the
   system), so TWRP is always started with `fastboot boot`. The Android 16 TWRP is also
   written to `recovery`, where the official one used to go.
@@ -263,7 +309,7 @@ SHA-256 in `checksums.sha256`, or from TWRP mount `aboot` (vfat) and copy the of
   Run it with the shell you want to check, for example busybox in a container.
 
 `tests/run-talkman-tests.sh OFFICIAL_DIR OFFICIAL_TWRP TWRP_IMG` does the same for the
-Lumia 950, `-PrepareOnly` and `-OfficialLk`. If `pwsh` asks for an older .NET than the one
+Lumia 950, `-PrepareOnly`, `-OfficialLk`, the phone menu and several phones connected. If `pwsh` asks for an older .NET than the one
 installed, run the tests with `DOTNET_ROLL_FORWARD=Major`.
 
 ## Credits
@@ -274,12 +320,23 @@ installed, run the tests with `DOTNET_ROLL_FORWARD=Major`.
   Menu, boot shim, Stage2, LK, BCD, `partition.sh`, `provision.sh`, modem image, cityman
   TWRP). sonic011gamer (snaccy) for the `cityman-temp` branch (950 XL changes, TWRP with
   parted) and the installation video.
+- Lumia 950 files of the same installer (branch `main`): **djokcho** for Stage2, the boot
+  shim that also starts on direct panel phones, and LK; **sonic011gamer** for the scripts,
+  the modem image, the provisioning of the MAC addresses and IMEI, and the TWRP with
+  microSD support.
+- The boot shim is [boot-shim](https://github.com/imbushuo/boot-shim) by **Bingxing Wang**
+  (imbushuo), with code by Pete Batard, in the
+  [Android4Lumia950 fork](https://github.com/Android4Lumia950/boot-shim) by sonic011gamer.
 - **TeamWin**: [TWRP](https://twrp.me). The Android 16 TWRP is the Android4Lumia950
-  cityman TWRP with the Android 16 kernel and a fixed linker search path.
+  cityman TWRP with the Android 16 kernel and a fixed linker search path; the Android 17
+  one for the Lumia 950 is made the same way from their talkman TWRP
+  ([device tree](https://github.com/Android4Lumia950/twrp_android_device_msft_talkman) by
+  djokcho, from TeamWin's Nexus 5X one).
 - **lk2nd** ([msm8916-mainline/lk2nd](https://github.com/msm8916-mainline/lk2nd), Stephan
   Gerhold and contributors) and the [Android4Lumia950 lk2nd fork](https://github.com/Android4Lumia950/lk2nd)
   the LK in `lk\` is built from; the panel driver follows Qualcomm's LK display code for
-  the MSM8994 reference phones and the panel settings of the Android4Lumia950 MMO kernel.
+  the MSM8994 reference phones and the panel settings of the Android4Lumia950 MMO kernel
+  (sonic011gamer) and, for the Lumia 950, of the lk2nd device tree by djokcho.
 - [WPInternals](https://github.com/ReneLergner/WPinternals) (René Lergner) for unlocking
   and mass storage mode; Google for the Android SDK Platform Tools and USB driver.
 
