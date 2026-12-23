@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fake adb for tests/run-flow-tests.sh: a Lumia 950 XL with LK and TWRP.
 # State lives in $FAKE_STATE: state (fastboot|booting|recovery|sideload|device|off|looping).
+# FAKE_SOC: SoC id of the phone (default 207, Lumia 950 XL; empty = not readable).
 # looping = Android in a boot loop: adb sees it only now and then.
 S=${FAKE_STATE:?}
 echo "adb $*" >> "$S/calls.log"
@@ -82,6 +83,11 @@ case "$cmd" in
         [ -f "$S/remote/cityman-a16-helper.sh" ] || { echo "bash: /tmp/cityman-a16-helper.sh: not found"; exit 0; }
         set -- ${cmd#bash /tmp/cityman-a16-helper.sh }
         case "$1" in
+            check-soc)
+                have=${FAKE_SOC-207}
+                if [ -z "$have" ]; then echo RESULT=OK:unknown
+                elif [ "$have" = "$2" ]; then echo "RESULT=OK:$have"
+                else echo "RESULT=FAIL:its SoC id is $have instead of $2"; fi ;;
             check-windows) echo "RESULT=OK:Data" ;;
             backup)
                 for p in $PROV; do echo "SHA $(printf 'content-%s' $p | sha256sum | cut -c1-64) $p.bin"; done

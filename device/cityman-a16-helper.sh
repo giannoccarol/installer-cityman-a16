@@ -1,5 +1,5 @@
 #!/sbin/sh
-# cityman-a16-helper.sh - runs inside TWRP on the Lumia 950 XL (cityman).
+# cityman-a16-helper.sh - runs inside TWRP on the Lumia 950 XL (cityman) and 950 (talkman).
 #
 # installer.ps1 pushes this file to /tmp and calls it over adb. The adbd of the
 # Android4Lumia950 TWRP does not return remote exit codes, so every command ends
@@ -14,6 +14,7 @@ BOOTDEVICE=${CITYMAN_BOOTDEVICE:-/dev/block/bootdevice/by-name}
 SYSBLOCK=${CITYMAN_SYSBLOCK:-/sys/class/block}
 DEVBLOCK=${CITYMAN_DEVBLOCK:-/dev/block}
 DISK=${CITYMAN_DISK:-/dev/block/mmcblk0}
+SOC_ID=${CITYMAN_SOC_ID:-/sys/devices/soc0/soc_id}
 
 # Partitions dumped by the official partition.sh (dump_provisioned).
 PROVISIONED="APDP DBI DDR DPO DPP LIMITS MODEM_FS1 MODEM_FS2 MODEM_FSC MODEM_FSG MSADP SEC SSD UEFI_BS_NV UEFI_RT_NV"
@@ -68,11 +69,22 @@ need_tool() {
     done
 }
 
+# The phone must have the SoC of the chosen device: 207 = MSM8994 (950 XL),
+# 251 = MSM8992 (950). Answers "unknown" when the kernel does not tell.
+cmd_check_soc() {
+    want=$1
+    [ -n "$want" ] || fail "usage: check-soc ID"
+    have=$(cat "$SOC_ID" 2>/dev/null)
+    [ -n "$have" ] || ok unknown
+    [ "$have" = "$want" ] || fail "its SoC id is $have instead of $want"
+    ok "$have"
+}
+
 # Full install, before partition.sh: the phone must still have its Windows layout.
 cmd_check_windows() {
     need_tool parted dd sha256sum mkfs.fat mke2fs
     for p in $PROVISIONED; do
-        has_part "$p" || fail "partition $p not found: this does not look like a Lumia 950 XL with Windows"
+        has_part "$p" || fail "partition $p not found: this does not look like a Lumia 950 or 950 XL with Windows"
         [ -e "$BYNAME/$p" ] || fail "$BYNAME/$p is missing"
     done
     has_part EFIESP || fail "EFIESP partition not found"
@@ -314,6 +326,7 @@ cmd_boot_sha() {
 cmd=$1
 [ $# -gt 0 ] && shift
 case "$cmd" in
+    check-soc) cmd_check_soc "$@" ;;
     check-windows) cmd_check_windows ;;
     backup) cmd_backup "$@" ;;
     check-android) cmd_check_android "$@" ;;

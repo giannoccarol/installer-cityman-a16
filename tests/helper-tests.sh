@@ -51,6 +51,13 @@ expect() {  # expect DESC PATTERN COMMAND...
 PROV="APDP DBI DDR DPO DPP LIMITS MODEM_FS1 MODEM_FS2 MODEM_FSC MODEM_FSG MSADP SEC SSD UEFI_BS_NV UEFI_RT_NV"
 ANDR="aboot boot recovery misc modem cache persist persistent fsc fsg metadata ssd modemst1 modemst2 vendor system userdata"
 
+export CITYMAN_SOC_ID="$T/soc_id"
+expect 'check-soc: not readable' '^RESULT=OK:unknown$' sh "$H" check-soc 251
+echo 251 > "$T/soc_id"
+expect 'check-soc: Lumia 950' '^RESULT=OK:251$' sh "$H" check-soc 251
+expect 'check-soc: a 950 where a 950 XL is expected' '^RESULT=FAIL:its SoC id is 251 instead of 207$' sh "$H" check-soc 207
+expect 'check-soc: no argument' '^RESULT=FAIL:usage' sh "$H" check-soc
+
 mkparts $PROV EFIESP Data
 expect 'lk-sha: no aboot partition' '^RESULT=FAIL:aboot partition not found' sh "$H" lk-sha
 mkparts $PROV EFIESP MainOS Data

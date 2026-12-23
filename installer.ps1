@@ -1,17 +1,25 @@
 <#
 .SYNOPSIS
-    Installs LineageOS 23.2 (Android 16) on the Lumia 950 XL (cityman).
+    Installs LineageOS 23.2 (Android 16) on the Lumia 950 XL (cityman), or prepares
+    and installs LineageOS 24.0 (Android 17) on the Lumia 950 (talkman).
 
 .DESCRIPTION
+    -Device cityman (default) is the Lumia 950 XL, -Device talkman the Lumia 950.
+    Each phone has its own LK, TWRP and official files. The SoC of the phone is
+    checked in TWRP before anything is erased.
+
+    -PrepareOnly does everything except the ROM: Full stops after LK, partitions,
+    recovery, modem and provisioning; Update only replaces the LK.
+
     Full    Phone still on Windows (10 Mobile or WOA), unlocked with WPInternals.
             Runs the steps of the official Android4Lumia950 installer (Developer
             Menu, boot shim and LK on EFIESP; Android partitions; backup of the
             provisioning partitions; recovery and modem; provisioning), then boots
-            the Android 16 TWRP, formats data and sideloads the ROM.
+            the TWRP for the ROM, formats data and sideloads the ROM.
     Clean   Phone that already has LK and the Android partitions (for example
-            LineageOS 18.1 from the official installer). Boots the Android 16 TWRP,
+            LineageOS 18.1 from the official installer). Boots the TWRP for the ROM,
             formats data and sideloads the ROM.
-    Update  Phone already on this LineageOS 23.2 port. Boots the Android 16 TWRP
+    Update  Phone already on this LineageOS port. Boots the TWRP for the ROM
             and sideloads the ROM. Data is kept.
 
     Bootloader: every mode installs the LK in the 'lk' folder (lk2nd with a driver
@@ -29,13 +37,22 @@
 .EXAMPLE
     .\installer.ps1
 .EXAMPLE
+    .\installer.ps1 -Device talkman -Mode Full -PrepareOnly
+.EXAMPLE
     .\installer.ps1 -Mode Update -Rom D:\lineage-23.2-20261030-UNOFFICIAL-cityman.zip
 #>
 [CmdletBinding()]
 param(
     [ValidateSet('', 'Full', 'Clean', 'Update')]
     [string]$Mode = '',
-    # ROM zip. Default: the only lineage-23.2-*-cityman.zip in the 'rom' folder.
+    # Phone: cityman = Lumia 950 XL, talkman = Lumia 950.
+    [ValidateSet('cityman', 'talkman')]
+    [string]$Device = 'cityman',
+    # Do everything except installing a ROM (Full and Update).
+    [switch]$PrepareOnly,
+    # Full: put the official Android4Lumia950 LK on EFIESP instead of the one in 'lk'.
+    [switch]$OfficialLk,
+    # ROM zip. Default: the only lineage-*-<device>.zip for this phone in the 'rom' folder.
     [string]$Rom = '',
     # Expected SHA-256 of the ROM zip. Default: SHA256SUMS (or <zip>.sha256) next to the zip.
     [string]$RomSha256 = '',
@@ -45,7 +62,7 @@ param(
     [switch]$NoGapps,
     # Clean and Update: leave the LK in the aboot partition as it is.
     [switch]$KeepLk,
-    # Android 16 TWRP image. Default: twrp\twrp-cityman-a16.img.
+    # TWRP image. Default: twrp\twrp-cityman-a16.img or twrp\twrp-talkman-a17.img.
     [string]$Twrp = '',
     # EFIESP folder of the phone in mass storage mode (Full mode). Default: folder dialog.
     [string]$EfiEsp = '',
@@ -70,10 +87,30 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $Root = $PSScriptRoot
-$OfficialCommit = '5c215fda5daf73866a93dfad3b6473253552dfe5'
+# What changes between the two phones. The official installer keeps the 950 XL in
+# the branch cityman-temp and the 950 in main: BCD, boot shim, Developer Menu,
+# modem image and scripts are the same files, Stage2, LK and TWRP are not.
+$Profiles = @{
+    cityman = @{
+        Phone = 'Lumia 950 XL'; SocIds = '207'; Lineage = '23.2'; LineageMajor = '23'; Android = '16'; Sdk = 36
+        OfficialCommit = '5c215fda5daf73866a93dfad3b6473253552dfe5'; OfficialBranch = 'cityman-temp'; Pin = 'official'
+        Twrp = 'twrp-cityman-a16.img'; TwrpUrl = 'https://github.com/giannoccarol/android_device_msft_cityman/releases'
+        Lk = 'lk/emmc_appsboot.mbn'
+    }
+    talkman = @{
+        Phone = 'Lumia 950'; SocIds = '251'; Lineage = '24.0'; LineageMajor = '24'; Android = '17'; Sdk = 37
+        OfficialCommit = 'be3ed2323e6ab020e9f4e22e21d6f8b32c8b2341'; OfficialBranch = 'main'; Pin = 'official-talkman'
+        Twrp = 'twrp-talkman-a17.img'; TwrpUrl = 'https://github.com/giannoccarol/android_device_msft_talkman/releases'
+        Lk = 'lk/talkman/emmc_appsboot.mbn'
+    }
+}
+$Phone = $Profiles[$Device]
+$PhoneName = "$($Phone.Phone) ($Device)"
+$RomFilter = "lineage-$($Phone.Lineage)-*-$Device.zip"
+$OfficialCommit = $Phone.OfficialCommit
 $OfficialZipUrl = "https://github.com/Android4Lumia950/installer/archive/$OfficialCommit.zip"
 $OfficialRepoUrl = 'https://github.com/Android4Lumia950/installer'
-$TwrpReleaseUrl = 'https://github.com/giannoccarol/android_device_msft_cityman/releases'
+$TwrpReleaseUrl = $Phone.TwrpUrl
 $PlatformToolsUrl = 'https://developer.android.com/tools/releases/platform-tools'
 # Offered for download when adb or fastboot is missing (SHA-256 in checksums.sha256).
 $PlatformToolsVersion = '37.0.1'
@@ -81,9 +118,9 @@ $PlatformToolsZip = "platform-tools_r$PlatformToolsVersion-win.zip"
 $PlatformToolsZipUrl = "https://dl.google.com/android/repository/$PlatformToolsZip"
 $UsbDriverUrl = 'https://developer.android.com/studio/run/win-usb'
 $RemoteHelper = '/tmp/cityman-a16-helper.sh'
-# LK with the bootloader menu on screen (lk2nd, branch cityman; see lk/README.txt).
-$LkRel = 'lk/emmc_appsboot.mbn'
-$LkSourceUrl = 'https://github.com/giannoccarol/lk2nd-cityman/tree/cityman'
+# LK with the bootloader menu on screen (lk2nd, one branch per phone; see lk/README.txt).
+$LkRel = $Phone.Lk
+$LkSourceUrl = "https://github.com/giannoccarol/lk2nd-cityman/tree/$Device"
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 
 $Provisioned = @('APDP', 'DBI', 'DDR', 'DPO', 'DPP', 'LIMITS', 'MODEM_FS1', 'MODEM_FS2',
@@ -600,9 +637,9 @@ function Resolve-Rom {
     $path = $Rom
     if (-not $path) {
         $dir = Join-Parts @($Root, 'rom')
-        $zips = @(Get-ChildItem -LiteralPath $dir -Filter 'lineage-23.2-*-cityman.zip' -File -ErrorAction SilentlyContinue)
+        $zips = @(Get-ChildItem -LiteralPath $dir -Filter $RomFilter -File -ErrorAction SilentlyContinue)
         if ($zips.Count -eq 0) {
-            Stop-Install "No ROM found. Put lineage-23.2-...-UNOFFICIAL-cityman.zip and its SHA256SUMS in $dir, or pass -Rom <path>."
+            Stop-Install "No ROM found. Put lineage-$($Phone.Lineage)-...-UNOFFICIAL-$Device.zip and its SHA256SUMS in $dir, or pass -Rom <path>."
         }
         if ($zips.Count -gt 1) {
             Stop-Install "More than one ROM zip in $dir ($(($zips | ForEach-Object { $_.Name }) -join ', ')). Keep one, or pass -Rom <path>."
@@ -647,11 +684,11 @@ function Resolve-Rom {
                 if ($l -match '^pre-device=(.*)$') { $devices = $Matches[1].Trim() }
                 if ($l -match '^post-sdk-level=(\d+)') { $sdk = $Matches[1] }
             }
-            if ($devices -and (($devices -split ',') -notcontains 'cityman')) {
-                Stop-Install "$name is for '$devices', not for the Lumia 950 XL (cityman)."
+            if ($devices -and (($devices -split ',') -notcontains $Device)) {
+                Stop-Install "$name is for '$devices', not for the $PhoneName."
             }
-            if ($sdk -and [int]$sdk -lt 36) {
-                Stop-Install "$name is an Android SDK $sdk build. This installer and its TWRP are for LineageOS 23.2 (Android 16, SDK 36)."
+            if ($sdk -and [int]$sdk -lt $Phone.Sdk) {
+                Stop-Install "$name is an Android SDK $sdk build. This installer and its TWRP are for LineageOS $($Phone.Lineage) (Android $($Phone.Android), SDK $($Phone.Sdk))."
             }
         } else {
             Write-Warn 'The zip has no OTA metadata; device and Android version not checked.'
@@ -663,7 +700,7 @@ function Resolve-Rom {
         $zip.Dispose()
     }
     $script:RomPath = $path
-    Write-Ok "Flashable zip for cityman; boot.img $($script:BootSize) bytes."
+    Write-Ok "Flashable zip for $Device; boot.img $($script:BootSize) bytes."
 }
 
 function Resolve-Gapps {
@@ -698,23 +735,39 @@ function Resolve-Gapps {
         $zip.Dispose()
     }
     $script:GappsPath = $path
-    Write-Ok "$name (sideloaded after the ROM). Use GApps for Android 16, arm64."
+    Write-Ok "$name (sideloaded after the ROM). Use GApps for Android $($Phone.Android), arm64."
 }
 
 function Resolve-Twrp {
-    Write-Step 'Checking the Android 16 TWRP'
+    Write-Step "Checking the Android $($Phone.Android) TWRP"
+    $name = $Phone.Twrp
     $path = $Twrp
-    if (-not $path) { $path = Join-Parts @($Root, 'twrp', 'twrp-cityman-a16.img') }
+    if (-not $path) { $path = Join-Parts @($Root, 'twrp', $name) }
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        Stop-Install "Android 16 TWRP not found at $path. Download twrp-cityman-a16.img from $TwrpReleaseUrl into the 'twrp' folder, or pass -Twrp <path>."
+        Stop-Install "Android $($Phone.Android) TWRP not found at $path. Download $name from $TwrpReleaseUrl into the 'twrp' folder, or pass -Twrp <path>."
     }
     $path = Get-FullPath $path
-    Assert-Pinned 'twrp-cityman-a16.img' (Get-Sha256File $path) "The TWRP image $path" 'Download twrp-cityman-a16.img again from the release page (or update checksums.sha256 if you use a newer TWRP release).'
+    $sha = Get-Sha256File $path
     $script:TwrpPath = $path
+    # Without a ROM to install the official TWRP is enough: it is the way out when
+    # the newer one does not start on a phone.
+    $officialKey = "$($Phone.Pin)/DATA/twrp.img"
+    if ($PrepareOnly -and $script:Pinned.ContainsKey($officialKey) -and @($script:Pinned[$officialKey]) -contains $sha) {
+        Write-Warn "$path is the official TWRP: it cannot install an Android $($Phone.Android) ROM later."
+        return
+    }
+    Assert-Pinned $name $sha "The TWRP image $path" "Download $name again from the release page (or update checksums.sha256 if you use a newer TWRP release)."
     Write-Ok "$path"
 }
 
 function Resolve-Lk {
+    if ($OfficialLk) {
+        # Checked by Resolve-Official.
+        $script:LkPath = Get-OfficialFile 'DATA/emmc_appsboot.mbn'
+        $script:LkSha = Get-Sha256File $script:LkPath
+        Write-Ok "Official LK (black screen in fastboot): $($script:LkPath)"
+        return
+    }
     $path = Join-Parts (@($Root) + $LkRel.Split('/'))
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         Stop-Install "$path is missing. Download the installer again (the lk folder comes with it)."
@@ -751,12 +804,12 @@ function Get-OfficialInstaller([string]$Dest) {
 function Resolve-Official {
     Write-Step 'Checking the official Android4Lumia950 installer files'
     $dir = $OfficialDir
-    if (-not $dir) { $dir = Join-Parts @($Root, 'official') }
+    if (-not $dir) { $dir = Join-Parts @($Root, $Phone.Pin) }
     $dir = Get-FullPath $dir
     if (-not (Test-Path -LiteralPath (Join-Parts @($dir, 'DATA', 'emmc_appsboot.mbn')) -PathType Leaf)) {
         if ($OfficialDir) { Stop-Install "No official installer files (DATA\emmc_appsboot.mbn) in $dir." }
         if (Test-Path -LiteralPath $dir) { Stop-Install "$dir exists but does not contain the official installer. Remove it and run the installer again." }
-        Write-Info "The official installer (branch cityman-temp, commit $($OfficialCommit.Substring(0, 7))) is not in $dir."
+        Write-Info "The official installer (branch $($Phone.OfficialBranch), commit $($OfficialCommit.Substring(0, 7))) is not in $dir."
         if (-not (Confirm-YesNo 'Download it now from GitHub (about 110 MB)?')) {
             Stop-Install "The official installer is needed for the full install. Download $OfficialZipUrl and extract it to $dir (or pass -OfficialDir)."
         }
@@ -767,7 +820,7 @@ function Resolve-Official {
     foreach ($rel in $OfficialFiles) {
         $p = Get-OfficialFile $rel
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { Stop-Install "Missing official file $p." }
-        Assert-Pinned "official/$rel" (Get-Sha256File $p) "Official file $rel" $mismatch
+        Assert-Pinned "$($Phone.Pin)/$rel" (Get-Sha256File $p) "Official file $rel" $mismatch
     }
     $part = Get-LfText (Get-OfficialFile 'partition.sh')
     Assert-Pinned 'official/partition.sh' (Get-Sha256Bytes (Get-Utf8Bytes $part)) 'Official file partition.sh' $mismatch
@@ -799,7 +852,7 @@ function Select-Mode {
     Write-Host '                      Erases Windows. Installs LK, creates the Android partitions.'
     Write-Host '  2) Clean install  - phone already has LK and Android partitions'
     Write-Host '                      (for example LineageOS 18.1). Erases all data.'
-    Write-Host '  3) Update         - phone already runs this LineageOS 23.2 port. Keeps data.'
+    Write-Host '  3) Update         - phone already runs this LineageOS port. Keeps data.'
     Write-Host '                      If you use Google apps, put their zip in the gapps folder.'
     Write-Host ''
     switch (Read-Answer '  Choose 1, 2 or 3') {
@@ -890,7 +943,7 @@ function Install-Efiesp {
     Write-Step 'Reboot the phone into LK'
     Write-Info '1. Eject the phone''s drives in Windows (Safely Remove Hardware).'
     Write-Info '2. Hold the power key until the phone restarts (about 10 seconds).'
-    Write-Info '3. The phone prints some text, then the screen goes black: that is LK (fastboot).'
+    Write-Info '3. The phone prints some text, then shows the LK menu (fastboot). With the official LK the screen goes black.'
     Write-Info "   If Device Manager shows an unknown 'Android' device, install the Android USB driver: $UsbDriverUrl"
     if (-not (Wait-Fastboot 900 'Waiting for the phone in fastboot (LK)...')) {
         Stop-Install 'The phone did not appear in fastboot within 15 minutes. EFIESP is prepared: once the phone is in LK, run: installer.bat -Mode Full -Resume Partition'
@@ -928,12 +981,21 @@ function Save-PartitionTable([string]$Name) {
     Set-Content -LiteralPath (Join-Parts @($script:BackupDir, $Name)) -Value ($r.Out -replace "`r", '') -Encoding Ascii
 }
 
+# In TWRP, before anything is written: the phone must be the chosen one.
+function Test-Soc {
+    $r = Invoke-Helper "check-soc $($Phone.SocIds)" 60 -AllowFail -Quiet
+    if (-not $r.Ok) { Stop-Install "This phone is not a $($PhoneName): $($r.Message). Check the -Device option. Nothing was erased." }
+    if ($r.Message -eq 'unknown') { Write-Warn "The SoC of the phone could not be read: check that it is a $PhoneName."; return }
+    Write-Ok "$PhoneName (SoC $($r.Message))."
+}
+
 function Invoke-Partitioning {
     Write-Step 'Android partitions (official installer step, in the official TWRP)'
     Invoke-Fastboot @('boot', (Get-OfficialFile 'DATA/twrp.img')) 180
     # Up to the ERASE confirmation nothing is erased: say so, and how to go on.
     try {
         Wait-Twrp -NeedOrs
+        Test-Soc
         $found = (Invoke-Helper 'check-windows').Message
         Save-PartitionTable 'partition-table-before.txt'
         Backup-Provisioned
@@ -942,7 +1004,7 @@ function Invoke-Partitioning {
         Stop-Install ("$m`n" +
             "Nothing was erased: Windows and its partitions are still on the phone, but the phone now starts LK instead of Windows.`n" +
             "To try again, leave the phone connected and run: installer.bat -Mode Full -Resume Partition`n" +
-            "To go back to Windows instead, start the phone in mass storage mode with WPInternals and copy the files from the EFIESP folder of the first run's backup (backups\cityman-<date>\EFIESP) back to the phone's EFIESP drive.")
+            "To go back to Windows instead, start the phone in mass storage mode with WPInternals and copy the files from the EFIESP folder of the first run's backup (backups\$Device-<date>\EFIESP) back to the phone's EFIESP drive.")
     }
 
     Confirm-Word "These Windows partitions will be DELETED: $found. Windows will no longer start. The Android partitions are created in their place." 'ERASE' "Stopped before partitioning. Nothing was erased. Backups: $($script:BackupDir)"
@@ -993,17 +1055,18 @@ function Invoke-RecoveryAndModem {
     if (-not (Wait-Fastboot 300 'Waiting for LK (fastboot). If the phone stays on a black screen without fastboot, hold the power key to restart it.')) {
         Stop-Install 'The phone did not come back in fastboot. Restart it (hold power); once it is in LK, run: installer.bat -Mode Full -Resume Modem'
     }
-    # The official installer flashes its TWRP here; the Android 16 one is flashed
+    # The official installer flashes its TWRP here; the newer one is flashed
     # instead (LK on this phone does not start the recovery partition anyway).
     Invoke-Fastboot @('flash', 'recovery', $script:TwrpPath) 180
     Invoke-Fastboot @('flash', 'modem', (Get-OfficialFile 'DATA/modem.img')) 600
     Write-Ok 'recovery and modem written.'
 }
 
-function Start-A16Twrp {
-    Write-Step 'Booting the Android 16 TWRP (fastboot boot, nothing is written)'
+function Start-RomTwrp {
+    Write-Step 'Booting TWRP (fastboot boot, nothing is written)'
     Invoke-Fastboot @('boot', $script:TwrpPath) 180
     Wait-Twrp -NeedOrs
+    Test-Soc
 }
 
 function Invoke-Provisioning {
@@ -1127,12 +1190,12 @@ function Test-InstalledSystem {
         $g = 'without Google apps'
         if ($script:InstalledGapps) { $g = 'with Google apps (GApps)' }
         Write-Info "Installed: LineageOS '$los', Android SDK '$sdk', device '$dev', $g."
-        if ($sdk -match '^\d+$' -and [int]$sdk -ge 36 -and $los -like '23*' -and $dev -eq 'cityman') {
-            Write-Ok 'The phone runs LineageOS 23.x for cityman: data is kept.'
+        if ($sdk -match '^\d+$' -and [int]$sdk -ge $Phone.Sdk -and $los -like "$($Phone.LineageMajor)*" -and $dev -eq $Device) {
+            Write-Ok "The phone runs LineageOS $($Phone.LineageMajor).x for $($Device): data is kept."
             Test-GappsNeeded
             return
         }
-        Write-Warn 'This is not the LineageOS 23.2 cityman build. Updating over another system without formatting data usually ends in a boot loop; use the Clean mode for that.'
+        Write-Warn "This is not the LineageOS $($Phone.Lineage) $Device build. Updating over another system without formatting data usually ends in a boot loop; use the Clean mode for that."
     } else {
         Write-Warn "Could not read the installed system: $($r.Message)."
     }
@@ -1148,7 +1211,7 @@ function Test-GappsNeeded {
         return
     }
     Stop-Install ("The installed system has Google apps (GApps). An update replaces the system partition and removes them, and Android then does not finish booting.`n" +
-        "Put the GApps zip you installed before (Android 16, arm64, for example NikGapps core) in $(Join-Parts @($Root, 'gapps')) and run the installer again; it is installed right after the ROM.`n" +
+        "Put the GApps zip you installed before (Android $($Phone.Android), arm64, for example NikGapps core) in $(Join-Parts @($Root, 'gapps')) and run the installer again; it is installed right after the ROM.`n" +
         "Nothing was written. The phone is in TWRP: to start Android again, run: adb reboot")
 }
 
@@ -1202,18 +1265,26 @@ function Restart-Phone {
     Write-Ok 'Done. The first boot takes several minutes (longer after a clean install).'
 }
 
+function Write-Backups {
+    if ($script:BackupDir) { Write-Info "Keep the backups in $($script:BackupDir): they are the only copy of this phone's provisioning data." }
+}
+
 function Invoke-Main {
     Write-Host ''
-    Write-Host 'LineageOS 23.2 (Android 16) installer for the Lumia 950 XL (cityman)' -ForegroundColor White
+    Write-Host "LineageOS $($Phone.Lineage) (Android $($Phone.Android)) installer for the $PhoneName" -ForegroundColor White
     Write-Host 'Unofficial, experimental. Your warranty is void; you do this at your own risk.'
 
     $mode = $Mode
     if (-not $mode) { $mode = Select-Mode }
     if ($Resume -and $mode -ne 'Full') { Stop-Install '-Resume is only for the Full mode.' }
+    if ($PrepareOnly -and $mode -eq 'Clean') { Stop-Install '-PrepareOnly is for the Full mode (all but the ROM) and the Update mode (only the LK).' }
+    if ($OfficialLk -and $mode -ne 'Full') { Stop-Install '-OfficialLk is only for the Full mode. To leave the LK of the phone as it is use -KeepLk.' }
 
     if ($mode -eq 'Full' -and (Test-IsWindows) -and -not $NoElevate -and -not (Test-IsAdmin)) {
         Write-Info 'The full install writes to the phone''s EFIESP: asking for administrator rights.'
-        $list = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Mode', 'Full', '-PauseAtEnd')
+        $list = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Device', $Device, '-Mode', 'Full', '-PauseAtEnd')
+        if ($PrepareOnly) { $list += '-PrepareOnly' }
+        if ($OfficialLk) { $list += '-OfficialLk' }
         if ($Resume) { $list += '-Resume'; $list += $Resume }
         foreach ($n in @('Rom', 'Gapps', 'Twrp', 'EfiEsp', 'OfficialDir', 'AdbPath', 'FastbootPath')) {
             $v = Get-Variable -Name $n -ValueOnly
@@ -1232,7 +1303,7 @@ function Invoke-Main {
     Write-Info "Mode: $mode. Log: $($script:LogFile)"
 
     if ($mode -eq 'Full') {
-        $script:BackupDir = Join-Parts @($Root, 'backups', "cityman-$Stamp")
+        $script:BackupDir = Join-Parts @($Root, 'backups', "$Device-$Stamp")
         New-Item -ItemType Directory -Force -Path $script:BackupDir | Out-Null
         Resolve-Official
         Write-Step 'Checking adb and fastboot'
@@ -1243,8 +1314,10 @@ function Invoke-Main {
     }
     Resolve-Twrp
     Resolve-Lk
-    Resolve-Rom
-    Resolve-Gapps
+    if (-not $PrepareOnly) {
+        Resolve-Rom
+        Resolve-Gapps
+    }
 
     switch ($mode) {
         'Full' {
@@ -1263,13 +1336,13 @@ function Invoke-Main {
             }
             $script:RetryHint = ' with: installer.bat -Mode Full -Resume Modem'
             Invoke-RecoveryAndModem
-            Start-A16Twrp
+            Start-RomTwrp
             Invoke-Provisioning
-            Invoke-Wipe
+            if (-not $PrepareOnly) { Invoke-Wipe }
         }
         'Clean' {
             Enter-Fastboot
-            Start-A16Twrp
+            Start-RomTwrp
             [void](Invoke-Helper 'check-android')
             Confirm-Word 'Clean install: ALL data on the phone is erased, internal storage included.' 'ERASE' 'Stopped before erasing. Nothing was written; the phone is in TWRP.'
             Update-Lk
@@ -1277,17 +1350,27 @@ function Invoke-Main {
         }
         'Update' {
             Enter-Fastboot
-            Start-A16Twrp
+            Start-RomTwrp
             [void](Invoke-Helper 'check-android')
-            Test-InstalledSystem
+            if (-not $PrepareOnly) { Test-InstalledSystem }
             Update-Lk
         }
+    }
+    if ($PrepareOnly) {
+        Write-Step 'Phone prepared, no ROM installed (-PrepareOnly)'
+        Write-Info 'The phone is in TWRP and was not rebooted.'
+        if ($mode -eq 'Full') {
+            Write-Info 'There is no Android on it yet: when it restarts it stays in the bootloader (LK).'
+            Write-Info 'To install a ROM later, run the installer in Clean mode.'
+        }
+        Write-Backups
+        return
     }
     Invoke-Sideload $script:RomPath 'ROM' 'about 4-5 minutes'
     Test-BootPartition
     if ($script:GappsPath) { Invoke-Sideload $script:GappsPath 'Google apps (GApps)' 'about 2-3 minutes' }
     Restart-Phone
-    if ($script:BackupDir) { Write-Info "Keep the backups in $($script:BackupDir): they are the only copy of this phone's provisioning data." }
+    Write-Backups
 }
 
 # ---------------------------------------------------------------------------

@@ -25,6 +25,32 @@ the official LK. Clean and Update read the LK in the `aboot` partition and repla
 when it is a different one (for example the official LK), before the ROM;
 `-KeepLk` leaves it as it is. Details in [Bootloader (LK)](#bootloader-lk).
 
+## Lumia 950 (talkman)
+
+`-Device talkman` uses the same steps for the Lumia 950, with its own LK
+(`lk\talkman\`), TWRP (`twrp\twrp-talkman-a17.img`) and official files (branch `main`,
+commit `be3ed23`, folder `official-talkman\`). **Not tested on a phone yet**, and there is
+no Lumia 950 ROM to install: use `-PrepareOnly`.
+
+| Option | What it does |
+|---|---|
+| `-PrepareOnly` with `-Mode Full` | everything but the ROM: LK, partitions, recovery, modem, provisioning. The phone is left in TWRP |
+| `-PrepareOnly` with `-Mode Update` | only replaces the LK in `aboot` |
+| `-OfficialLk` with `-Mode Full` | puts the official LK on EFIESP, to try the one in `lk\` in RAM first |
+
+In TWRP the installer reads the SoC (`/sys/devices/soc0/soc_id`: 207 for the 950 XL, 251
+for the 950) and stops before erasing anything if it is not the chosen phone.
+
+First install on a Lumia 950 still on Windows:
+
+1. `installer.bat -Device talkman -Mode Full -PrepareOnly -OfficialLk`
+2. Phone in the bootloader, `fastboot boot lk\talkman\lk2nd.img` (same build as the LK next to it, only in RAM):
+   the lk2nd menu must show up on screen and fastboot must answer.
+3. Only then `installer.bat -Device talkman -Mode Update -PrepareOnly`.
+
+If the Android 17 TWRP does not start, `-Twrp official-talkman\DATA\twrp.img` completes the
+steps with the official one (accepted only with `-PrepareOnly`).
+
 ## Requirements
 
 - A Windows 10 or 11 PC (Windows PowerShell 5.1, included in Windows).
@@ -235,6 +261,10 @@ SHA-256 in `checksums.sha256`, or from TWRP mount `aboot` (vfat) and copy the of
   fastboot next to the installer or missing, TWRP that never takes commands.
 - `tests/helper-tests.sh` tests the phone-side helper on a fake sysfs/by-name tree.
   Run it with the shell you want to check, for example busybox in a container.
+
+`tests/run-talkman-tests.sh OFFICIAL_DIR OFFICIAL_TWRP TWRP_IMG` does the same for the
+Lumia 950, `-PrepareOnly` and `-OfficialLk`. If `pwsh` asks for an older .NET than the one
+installed, run the tests with `DOTNET_ROLL_FORWARD=Major`.
 
 ## Credits
 
