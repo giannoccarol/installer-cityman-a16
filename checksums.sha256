@@ -50,9 +50,9 @@ ed0e23ce0aa7a36cd9260b478deb6e767261b0a1755ec1b518047bf0028903db  official-talkm
 80dc6e29e7448f095b050a2234a29afe6daf68c4605354114a8a49db696ff5db  official-talkman/DATA/Stage2.efi
 62fb8b73e14c5045300f3c2158d146f8a5345045152c17f61bca8d07af7cf5a2  official-talkman/DATA/emmc_appsboot.mbn
 #
-# LK with the bootloader menu on screen: lk2nd branch talkman, commit 9e3d0e08.
-4094df676fb13a82b742b581c01d2be45013ca4ba5bf01649ce5977c160b614d  lk/talkman/emmc_appsboot.mbn
-ca7e69a6f51411aacc182c9027386b763192f46a9242b5650e335dd6f2606364  lk/talkman/lk2nd.img
+# LK with the bootloader menu on screen: lk2nd branch talkman, commit bbbe30bb.
+1243ee23668906f9acd89be58e32a092ac426bc55f4b9673edcf26e5625d569a  lk/talkman/emmc_appsboot.mbn
+ca7d006786d93fa0b804fe2fd39af33d8704d958a2a937c1cc2d2500f16779f6  lk/talkman/lk2nd.img
 #
 # Android 17 TWRP for the Lumia 950 (twrp-talkman-a17.img, 2026-12-23).
 4a9f0906a40d4c673145dc7643aeb1088e857f9b607d8011cef48d045ae3c27e  twrp-talkman-a17.img
