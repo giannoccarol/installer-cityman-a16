@@ -43,14 +43,17 @@ are the same, with the Lumia 950's own files:
 | `twrp\` | `twrp-talkman-a17.img`, TWRP for Android 17 | [release page](https://github.com/giannoccarol/android_device_msft_talkman/releases) of the device tree |
 | `lk\talkman\` | `emmc_appsboot.mbn` and `lk2nd.img`, LK with the bootloader menu on screen | included in this repository |
 | `official-talkman\` | the official installer, branch `main`, commit [`be3ed23`](https://github.com/Android4Lumia950/installer/commit/be3ed2323e6ab020e9f4e22e21d6f8b32c8b2341) | downloaded by the installer in full mode, or put it there yourself |
+| `rom\` | `lineage-24.0-<date>-UNOFFICIAL-talkman.zip` and its `SHA256SUMS` | [release page](https://github.com/giannoccarol/android_device_msft_talkman/releases) of the device tree |
 
-There is no Lumia 950 ROM to install yet, so use `-PrepareOnly`: it does everything else,
-and a ROM can be installed later with the Clean mode.
+Without a ROM use `-PrepareOnly`: it does everything else, and the ROM can be installed later
+with the Clean mode.
 
 **Tested on one phone**, an RM-1104 (single SIM) with Windows 10 Mobile, on 2026-12-23: the
-three steps below, up to the end of the provisioning. The first one was resumed once with
-`-Resume Modem`, after a fix to the TWRP. LK shows its menu and starts TWRP with
-`fastboot boot` and from the `recovery` partition; in TWRP the screen, touch and adb work.
+first three steps below, up to the end of the provisioning, then a ROM over another one in
+Update mode, data kept. The first step was resumed once with `-Resume Modem`, after a fix to
+the TWRP. The very first ROM went in by hand from the TWRP, so step 4 has only run on the fake
+phone of the tests. LK shows its menu, starts Android, and starts TWRP with `fastboot boot` and
+from the `recovery` partition; in TWRP the screen, touch and adb work.
 The installer ran on Linux with PowerShell 7, so `installer.bat` on Windows has not been
 used with a Lumia 950 yet, and neither has the dual SIM RM-1118. If you try it, please
 report how it went.
@@ -72,6 +75,8 @@ First install on a Lumia 950 still on Windows, the way it was tested:
    lk2nd menu must show up on screen and fastboot must answer.
 3. Only then `installer.bat -Device talkman -Mode Update -PrepareOnly`, which writes that
    LK to `aboot`.
+4. With the ROM and its `SHA256SUMS` in `rom\`, `installer.bat -Device talkman -Mode Clean`
+   formats data and installs it.
 
 Without `-OfficialLk` the first step puts the LK of this repository on EFIESP straight away
 and the other two are not needed. Nobody has done it that way on a Lumia 950 yet.
