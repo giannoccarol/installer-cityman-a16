@@ -3,9 +3,8 @@
 A Windows installer for two unofficial LineageOS ports:
 
 - **Lumia 950 XL**: LineageOS 23.2 (Android 16).
-- **Lumia 950**: no ROM yet. The installer prepares the phone for LineageOS 24.0
-  (Android 17): bootloader, partitions, TWRP, modem and provisioning. See
-  [Lumia 950 (talkman)](#lumia-950-talkman).
+- **Lumia 950**: LineageOS 24.0 (Android 17), first build of 2026-12-23. See
+  [Lumia 950 (talkman)](#lumia-950-talkman) before you start.
 
 This page describes the 950 XL, and the Lumia 950 section what is different there.
 
