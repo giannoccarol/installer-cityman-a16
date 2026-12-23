@@ -77,7 +77,7 @@ Without `-OfficialLk` the first step puts the LK of this repository on EFIESP st
 and the other two are not needed. Nobody has done it that way on a Lumia 950 yet.
 
 With this LK `adb reboot recovery` and `fastboot reboot recovery` start the TWRP in the
-`recovery` partition, which does not happen on the 950 XL.
+`recovery` partition.
 
 If the Android 17 TWRP does not start, `-Twrp official-talkman\DATA\twrp.img` completes the
 steps with the official one (accepted only with `-PrepareOnly`).
@@ -224,9 +224,9 @@ SHA-256 in `checksums.sha256`, or from TWRP mount `aboot` (vfat) and copy the of
   `DATA\emmc_appsboot.mbn`, and Clean and Update bring it to phones installed earlier.
 - After provisioning, the Android 16 TWRP is booted with `fastboot boot` and the ROM is
   installed by the installer (format, sideload, checks) instead of asking for a
-  LineageOS 18.1 sideload and flashing its kernel. On the 950 XL LK does not start the
-  `recovery` partition (`fastboot reboot recovery` and `adb reboot recovery` boot the
-  system), so TWRP is always started with `fastboot boot`. The Android 16 TWRP is also
+  LineageOS 18.1 sideload and flashing its kernel. The official LK of the 950 XL does not
+  start the `recovery` partition (`fastboot reboot recovery` and `adb reboot recovery` boot
+  the system), so TWRP is always started with `fastboot boot`. The Android 16 TWRP is also
   written to `recovery`, where the official one used to go.
 - `partition.sh` is fixed when it is prepared: upstream looks up the partition it just
   created with `grep "${androidPartitions[i]}"`, so creating `boot` also matches
