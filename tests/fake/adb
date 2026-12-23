@@ -3,10 +3,13 @@
 # State lives in $FAKE_STATE: state (fastboot|booting|recovery|sideload|device|off|looping).
 # FAKE_SOC: SoC id of the phone (default 207, Lumia 950 XL; empty = not readable).
 # looping = Android in a boot loop: adb sees it only now and then.
-S=${FAKE_STATE:?}
-echo "adb $*" >> "$S/calls.log"
+# msd = mass storage: not on adb nor in fastboot until it is restarted (fake/fastboot).
+# FAKE_OTHERS: other connected phones, "serial=state=soc" separated by spaces
+# (state fastboot, device...). Only their SoC id may be read: anything else sent to
+# them is written to others-touched. Serials: see tests/fake/common.sh.
+. "${0%/*}/common.sh"
+fake_start adb "$@"; set -- "${FAKE_ARGS[@]}"
 state=$(cat "$S/state")
-SERIAL=f24efc25
 PROV="APDP DBI DDR DPO DPP LIMITS MODEM_FS1 MODEM_FS2 MODEM_FSC MODEM_FSG MSADP SEC SSD UEFI_BS_NV UEFI_RT_NV"
 need_recovery() { [ "$state" = recovery ] || { echo "error: device not in recovery ($state)" >&2; exit 1; }; }
 count() { local n=0; [ -f "$S/n-$1" ] && n=$(cat "$S/n-$1"); n=$((n + 1)); echo $n > "$S/n-$1"; echo $n; }
@@ -20,6 +23,7 @@ case "$1" in
             [ $c -le 0 ] && { echo recovery > "$S/state"; state=recovery; }
         fi
         echo "List of devices attached"
+        others adb
         case "$state" in recovery|sideload|device) printf '%s\t%s\n' $SERIAL "$state" ;; esac
         if [ "$state" = looping ] && [ $(($(count loop) % 4)) -eq 0 ]; then printf '%s\tdevice\n' $SERIAL; fi
         echo; exit 0 ;;
@@ -48,6 +52,11 @@ case "$1" in
     *) echo "fake adb: unsupported $*" >&2; exit 1 ;;
 esac
 
+if [ "$cmd" = 'cat /sys/devices/soc0/soc_id' ]; then
+    # FAKE_SOC_HIDDEN: an Android that does not let adb read it.
+    [ -n "${FAKE_SOC_HIDDEN:-}" ] && [ "$state" != recovery ] && { echo "cat: Permission denied" >&2; exit 1; }
+    echo "${FAKE_SOC-207}"; exit 0
+fi
 need_recovery
 case "$cmd" in
     'echo cityman-shell-ok') echo cityman-shell-ok ;;

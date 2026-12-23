@@ -60,7 +60,7 @@ echo "work dir: $T"
 # 1. Full install from Windows (phone already rebooted into LK after EFIESP).
 mkdir -p "$T/efiesp/EFI/Microsoft/BOOT" "$T/efiesp/Windows/System32/BOOT"
 echo original-bcd > "$T/efiesp/EFI/Microsoft/BOOT/BCD"
-run full fastboot '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+run full msd '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
 check full 'exit code 0' '[ "$(cat rc)" = 0 ]'
 check full 'BCD replaced by the official one' 'cmp -s "$OFFICIAL/DATA/BCD" "$T/efiesp/EFI/Microsoft/BOOT/BCD"'
 check full 'LK (with the menu), Stage2, bootshim, developermenu, ui copied' 'cmp -s "$REPO/lk/emmc_appsboot.mbn" "$T/efiesp/emmc_appsboot.mbn" && cmp -s "$OFFICIAL/DATA/Stage2.efi" "$T/efiesp/Stage2.efi" && cmp -s "$OFFICIAL/DATA/bootshim.efi" "$T/efiesp/Windows/System32/BOOT/bootshim.efi" && cmp -s "$OFFICIAL/DATA/developermenu.efi" "$T/efiesp/Windows/System32/BOOT/developermenu.efi" && [ -f "$T/efiesp/Windows/System32/BOOT/ui/boot.ums.waiting.bmpx" ]'
@@ -78,14 +78,14 @@ rm -rf "$REPO/backups"
 
 # 2. Full install where LK is missing from aboot after partition.sh.
 rm -rf "$T/efiesp"; mkdir -p "$T/efiesp/EFI/Microsoft/BOOT" "$T/efiesp/Windows/System32/BOOT"; echo x > "$T/efiesp/EFI/Microsoft/BOOT/BCD"
-FAKE_LK_BAD=1 run full-lk fastboot '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+FAKE_LK_BAD=1 run full-lk msd '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
 check full-lk 'exit code 0' '[ "$(cat rc)" = 0 ]'
 check full-lk 'LK copied again with put-lk' '[ -f lk-fixed ] && grep -q "put-lk /tmp/emmc_appsboot.mbn $LK_SHA" calls.log && cmp -s remote/emmc_appsboot.mbn "$REPO/lk/emmc_appsboot.mbn"'
 rm -rf "$REPO/backups"
 
 # 3. Full install, user does not type ERASE: nothing erased.
 rm -rf "$T/efiesp"; mkdir -p "$T/efiesp/EFI/Microsoft/BOOT" "$T/efiesp/Windows/System32/BOOT"; echo x > "$T/efiesp/EFI/Microsoft/BOOT/BCD"
-FAKE_LK_BAD= run full-stop fastboot '\nYES\nno\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+FAKE_LK_BAD= run full-stop msd '\nYES\nno\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
 check full-stop 'exit code 1' '[ "$(cat rc)" = 1 ]'
 check full-stop 'partition.sh not run' '[ ! -f partitioned ]'
 check full-stop 'backup done before asking' '[ "$(ls "$REPO"/backups/cityman-*/provisioned/*.bin | wc -l)" = 15 ]'
@@ -170,15 +170,15 @@ check resume-bad 'exit code 1, phone untouched' '[ "$(cat rc)" = 1 ] && ! grep -
 
 # 16. Full install where adb loses the connection to the official TWRP once.
 rm -rf "$T/efiesp"; mkdir -p "$T/efiesp/EFI/Microsoft/BOOT" "$T/efiesp/Windows/System32/BOOT"; echo x > "$T/efiesp/EFI/Microsoft/BOOT/BCD"
-FAKE_HELPER_DROP=1 run full-drop fastboot '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+FAKE_HELPER_DROP=1 run full-drop msd '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
 check full-drop 'exit code 0 after reconnecting' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "sideload $ROM_SHA" ]'
-check full-drop 'check-windows retried' '[ "$(grep -c "helper.sh check-windows" calls.log)" = 2 ] && grep -q "Reconnecting and trying again" out.txt'
+check full-drop 'first command in TWRP retried' '[ "$(grep -c "helper.sh check-soc" calls.log)" = 3 ] && grep -q "Reconnecting and trying again" out.txt'
 check full-drop 'TWRP interface waited for before check-windows' 'awk "/twrp print/{o=1} /check-windows/{exit !o}" calls.log'
 rm -rf "$REPO/backups"
 
 # 17. Full install where the connection never comes back: stops, nothing erased, says how to resume.
 rm -rf "$T/efiesp"; mkdir -p "$T/efiesp/EFI/Microsoft/BOOT" "$T/efiesp/Windows/System32/BOOT"; echo x > "$T/efiesp/EFI/Microsoft/BOOT/BCD"
-FAKE_HELPER_DROP=99 run full-nodev fastboot '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+FAKE_HELPER_DROP=99 run full-nodev msd '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
 check full-nodev 'exit code 1, partition.sh not run' '[ "$(cat rc)" = 1 ] && [ ! -f partitioned ]'
 check full-nodev 'message: nothing erased, how to resume' 'grep -q "Nothing was erased" out.txt && grep -q "Resume Partition" out.txt'
 rm -rf "$REPO/backups"
@@ -223,17 +223,17 @@ check gapps-is-rom 'exit code 1, phone untouched' '[ "$(cat rc)" = 1 ] && ! grep
 
 # 28. Confirmation typed in lower case: asked again in capitals, then the install goes on.
 rm -rf "$T/efiesp"; mkdir -p "$T/efiesp/EFI/Microsoft/BOOT" "$T/efiesp/Windows/System32/BOOT"; echo x > "$T/efiesp/EFI/Microsoft/BOOT/BCD"
-run full-lower fastboot '\nyes\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+run full-lower msd '\nyes\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
 check full-lower 'exit code 0 after YES in capitals' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "sideload $ROM_SHA" ]'
 rm -rf "$REPO/backups"
 
 # 29. Full install on a phone that already has LK on EFIESP: warns, stops unless FULL is typed.
 rm -rf "$T/efiesp"; mkdir -p "$T/efiesp/EFI/Microsoft/BOOT" "$T/efiesp/Windows/System32/BOOT"; echo lk-bcd > "$T/efiesp/EFI/Microsoft/BOOT/BCD"
 echo old-lk > "$T/efiesp/emmc_appsboot.mbn"
-run full-haslk fastboot '\nYES\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+run full-haslk msd '\nYES\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
 check full-haslk 'exit code 1, EFIESP untouched, phone untouched' '[ "$(cat rc)" = 1 ] && grep -q lk-bcd "$T/efiesp/EFI/Microsoft/BOOT/BCD" && ! grep -qE "fastboot (boot|flash)|adb (reboot|shell|push)" calls.log'
 check full-haslk 'says to choose Clean or Update' 'grep -q "already has LK" out.txt && grep -q "choose Clean or Update" out.txt'
-run full-haslk-go fastboot '\nFULL\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+run full-haslk-go msd '\nFULL\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
 check full-haslk-go 'FULL typed: full install goes on' '[ "$(cat rc)" = 0 ] && [ -f partitioned ] && [ "$(cat installed)" = "sideload $ROM_SHA" ]'
 rm -rf "$REPO/backups"
 
@@ -263,7 +263,7 @@ run_bare() {  # run_bare NAME STATE [installer args...]
 }
 run_bare tools-missing device -Mode Update
 check tools-missing 'exit code 1, phone untouched, says where to put platform-tools' '[ "$(cat rc)" = 1 ] && [ ! -f calls.log ] && grep -q "extract the platform-tools folder next to installer.bat" out.txt'
-ln -s "$HERE/fake/adb" "$INST/platform-tools/adb"; ln -s "$HERE/fake/fastboot" "$INST/platform-tools/fastboot"
+ln -s "$HERE/fake/adb" "$INST/platform-tools/adb"; ln -s "$HERE/fake/common.sh" "$INST/platform-tools/common.sh"; ln -s "$HERE/fake/fastboot" "$INST/platform-tools/fastboot"
 run_bare tools-local device -Mode Update
 check tools-local 'exit code 0 with platform-tools next to the installer' '[ "$(cat rc)" = 0 ] && grep -q "adb: $INST/platform-tools/adb" out.txt && [ "$(cat installed)" = "sideload $ROM_SHA" ]'
 rm -rf "$INST"
@@ -272,12 +272,36 @@ rm -rf "$INST"
 FAKE_ORS_DOWN=1 run ors-down device '' -Mode Update
 check ors-down 'exit code 1, no sideload' '[ "$(cat rc)" = 1 ] && [ ! -f installed ]'
 check ors-down 'progress shows what adb says' 'grep -q "Still waiting for TWRP to accept commands (adb said: TWRP does not appear to be running" out.txt'
-check ors-down 'error with last answer, adb devices and recovery.log' 'grep -q "did not start within 3 minutes (last adb answer:" out.txt && grep -q "adb devices: f24efc25" out.txt && grep -q "recovery.log: I:fake recovery.log tail" out.txt'
+check ors-down 'error with last answer, adb devices and recovery.log' 'grep -q "did not start within 3 minutes (last adb answer:" out.txt && grep -q "adb devices: 0a1b2c3d" out.txt && grep -q "recovery.log: I:fake recovery.log tail" out.txt'
 
 # 27. Same during a resumed full install: says how to resume.
 FAKE_ORS_DOWN=1 run ors-down-full fastboot '' -Mode Full -Resume Modem -OfficialDir "$T/official"
 check ors-down-full 'exit code 1, resume hint' '[ "$(cat rc)" = 1 ] && grep -q "installer.bat -Mode Full -Resume Modem" out.txt'
 rm -rf "$REPO/backups"
+
+# 31. Another phone connected during a full install: never touched, no question asked.
+rm -rf "$T/efiesp"; mkdir -p "$T/efiesp/EFI/Microsoft/BOOT" "$T/efiesp/Windows/System32/BOOT"; echo x > "$T/efiesp/EFI/Microsoft/BOOT/BCD"
+FAKE_OTHERS='7c6d5e4f=device=207 5a5a5a5=fastboot=0' run multi-full msd '\nYES\nERASE\n' -Mode Full -EfiEsp "$T/efiesp" -OfficialDir "$T/official"
+check multi-full 'exit code 0, installed' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "sideload $ROM_SHA" ]'
+check multi-full 'the others are listed and not touched, every command names the phone' 'grep -q "7c6d5e4f is another phone" out.txt && grep -q "5a5a5a5 is another phone" out.txt && [ ! -e others-touched ] && [ ! -e serials.log ]'
+check multi-full 'the ERASE question names the phone' 'grep -q "Phone 0a1b2c3d: these Windows partitions will be DELETED" out.txt'
+rm -rf "$REPO/backups"
+
+# 32. Two phones of the same model: asks which one.
+FAKE_OTHERS='7c6d5e4f=device=207' run multi-ask device '2\nERASE\n' -Mode Clean
+check multi-ask 'the chosen one (2) is installed, the other is not touched' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "sideload $ROM_SHA" ] && [ ! -e others-touched ] && [ ! -e serials.log ] && grep -q "1) 7c6d5e4f  in Android, Lumia 950 XL" out.txt && grep -q "ALL data on the phone 0a1b2c3d" out.txt'
+FAKE_OTHERS='7c6d5e4f=fastboot=207' run multi-none fastboot '\n' -Mode Clean
+check multi-none 'no choice: stops, nothing sent to either' '[ "$(cat rc)" = 1 ] && [ ! -e others-touched ] && ! grep -qE "fastboot (boot|flash)|reboot" calls.log'
+
+# 33. -Serial: no question. Of another model: refused.
+FAKE_OTHERS='7c6d5e4f=device=207' run multi-serial device '' -Mode Update -Serial 0a1b2c3d
+check multi-serial 'no question, only that phone' '[ "$(cat rc)" = 0 ] && ! grep -q "More than one phone" out.txt && [ ! -e others-touched ] && [ ! -e serials.log ]'
+FAKE_OTHERS='77aa77aa=device=251' run multi-serial-950 device '' -Mode Update -Serial 77aa77aa
+check multi-serial-950 'a Lumia 950 given with -Serial is refused' '[ "$(cat rc)" = 1 ] && [ ! -e others-touched ] && grep -q "77aa77aa is not a Lumia 950 XL" out.txt'
+
+# 34. Phones of another model and the same phone on adb over Wi-Fi: no question.
+FAKE_OTHERS='77aa77aa=device=251 192.168.1.59:5555=device=207' run multi-models device '' -Mode Update
+check multi-models 'left alone without asking' '[ "$(cat rc)" = 0 ] && ! grep -q "More than one phone" out.txt && [ ! -e others-touched ] && grep -q "77aa77aa is not a Lumia 950 XL (Lumia 950): it is not touched" out.txt'
 
 rm -rf "$REPO/work" "$REPO/logs"
 echo "passed: $PASS, failed: $FAIL (outputs in $T)"

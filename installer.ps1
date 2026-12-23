@@ -23,7 +23,7 @@
             and sideloads the ROM. Data is kept.
 
     Bootloader: every mode installs the LK in the 'lk' folder (lk2nd with a driver
-    for the 950 XL panel: the fastboot menu is shown on screen). Full writes it to
+    for the phone's panel: the fastboot menu is shown on screen). Full writes it to
     EFIESP instead of the official LK; Clean and Update replace the LK in the aboot
     partition when it is a different one, unless -KeepLk is given.
 
@@ -71,6 +71,9 @@ param(
     # adb and fastboot. Default: PATH, then a platform-tools folder next to the installer.
     [string]$AdbPath = '',
     [string]$FastbootPath = '',
+    # Serial of the phone ('adb devices', 'fastboot devices') when several are
+    # connected. Default: the installer asks which one.
+    [string]$Serial = '',
     # Full mode, resume after an interruption, with the phone in LK:
     #   Partition = EFIESP already prepared (phone boots into LK)
     #   Modem     = Android partitions already created
@@ -104,13 +107,20 @@ $Profiles = @{
         Lk = 'lk/talkman/emmc_appsboot.mbn'
     }
 }
-$Phone = $Profiles[$Device]
-$PhoneName = "$($Phone.Phone) ($Device)"
-$RomFilter = "lineage-$($Phone.Lineage)-*-$Device.zip"
-$OfficialCommit = $Phone.OfficialCommit
-$OfficialZipUrl = "https://github.com/Android4Lumia950/installer/archive/$OfficialCommit.zip"
-$OfficialRepoUrl = 'https://github.com/Android4Lumia950/installer'
-$TwrpReleaseUrl = $Phone.TwrpUrl
+# Everything that depends on the phone; called again when it is chosen in the menu.
+function Set-Phone([string]$Name) {
+    $script:Device = $Name
+    $script:Phone = $Profiles[$Name]
+    $script:PhoneName = "$($script:Phone.Phone) ($Name)"
+    $script:RomFilter = "lineage-$($script:Phone.Lineage)-*-$Name.zip"
+    $script:OfficialCommit = $script:Phone.OfficialCommit
+    $script:OfficialZipUrl = "https://github.com/Android4Lumia950/installer/archive/$($script:OfficialCommit).zip"
+    $script:TwrpReleaseUrl = $script:Phone.TwrpUrl
+    # LK with the bootloader menu on screen (lk2nd, one branch per phone; see lk/README.txt).
+    $script:LkRel = $script:Phone.Lk
+}
+$DeviceGiven = $PSBoundParameters.ContainsKey('Device')
+Set-Phone $Device
 $PlatformToolsUrl = 'https://developer.android.com/tools/releases/platform-tools'
 # Offered for download when adb or fastboot is missing (SHA-256 in checksums.sha256).
 $PlatformToolsVersion = '37.0.1'
@@ -118,9 +128,6 @@ $PlatformToolsZip = "platform-tools_r$PlatformToolsVersion-win.zip"
 $PlatformToolsZipUrl = "https://dl.google.com/android/repository/$PlatformToolsZip"
 $UsbDriverUrl = 'https://developer.android.com/studio/run/win-usb'
 $RemoteHelper = '/tmp/cityman-a16-helper.sh'
-# LK with the bootloader menu on screen (lk2nd, one branch per phone; see lk/README.txt).
-$LkRel = $Phone.Lk
-$LkSourceUrl = "https://github.com/giannoccarol/lk2nd-cityman/tree/$Device"
 $Stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 
 $Provisioned = @('APDP', 'DBI', 'DDR', 'DPO', 'DPP', 'LIMITS', 'MODEM_FS1', 'MODEM_FS2',
@@ -149,6 +156,10 @@ $script:InstalledGapps = $false
 $script:BootSha = $null
 $script:BootSize = 0
 $script:LogFile = $null
+# The phone of this run: once chosen, every adb and fastboot command names it.
+$script:PhoneSerial = $Serial
+# Serials of the other connected phones, which are never touched.
+$script:OtherPhones = @()
 # Added to 'run the installer again' when a full install has to be resumed.
 $script:RetryHint = ''
 
@@ -403,7 +414,10 @@ function Get-AdbDevices {
     $list = @()
     foreach ($line in Get-Lines $r.Out) {
         if ($line -match '^(\S+)\s+(device|recovery|sideload|unauthorized|offline|bootloader|rescue|no permissions.*)\s*$') {
-            $list += [pscustomobject]@{ Serial = $Matches[1]; State = $Matches[2] }
+            $p = [pscustomobject]@{ Serial = $Matches[1]; State = $Matches[2] }
+            # adb over Wi-Fi: often the same phone that is on the cable, and it
+            # cannot be installed that way.
+            if ($p.Serial -notmatch ':\d+$|\._adb') { $list += $p }
         }
     }
     return $list
@@ -412,9 +426,118 @@ function Get-FastbootDevices {
     $r = Invoke-Tool $script:Fastboot @('devices') 30
     $list = @()
     foreach ($line in Get-Lines $r.Out) {
-        if ($line -match '^(\S+)\s+fastboot\s*$') { $list += $Matches[1] }
+        if ($line -match '^(\S+)\s+fastboot\s*$') { $list += [pscustomobject]@{ Serial = $Matches[1]; State = 'fastboot' } }
     }
     return $list
+}
+
+# Which phone is it? The SoC id on adb, the name given by our LK in fastboot.
+# Returns the -Device name, 'other' for another SoC, or '' when the phone does not
+# say (official LK, or an Android that does not let adb read the SoC id).
+function Get-PhoneModel($P) {
+    if ($P.State -eq 'fastboot') {
+        $r = Invoke-Tool $script:Fastboot @('-s', $P.Serial, 'getvar', 'lk2nd:compatible') 10
+        foreach ($n in $Profiles.Keys) {
+            if (($r.Out + "`n" + $r.Err) -match "microsoft,$n\b") { return $n }
+        }
+        return ''
+    }
+    if (@('device', 'recovery') -notcontains $P.State) { return '' }
+    $r = Invoke-Tool $script:Adb @('-s', $P.Serial, 'shell', 'cat /sys/devices/soc0/soc_id') 10
+    $id = $r.Out.Trim()
+    if ($id -notmatch '^\d+$') { return '' }
+    foreach ($n in $Profiles.Keys) {
+        if (($Profiles[$n].SocIds -split ' ') -contains $id) { return $n }
+    }
+    return 'other'
+}
+function Get-ModelText([string]$Model) {
+    if ($Profiles.ContainsKey($Model)) { return $Profiles[$Model].Phone }
+    if ($Model) { return 'another model' }
+    return 'model not known'
+}
+function Get-StateText([string]$State) {
+    switch ($State) {
+        'fastboot' { return 'in the bootloader (fastboot)' }
+        'device' { return 'in Android' }
+        'recovery' { return 'in TWRP' }
+        'sideload' { return 'in TWRP (sideload)' }
+        'unauthorized' { return 'in Android, USB debugging not allowed yet' }
+        default { return $State }
+    }
+}
+
+function Read-PhoneChoice($Phones) {
+    Write-Host ''
+    Write-Host '    More than one phone is connected:' -ForegroundColor Yellow
+    for ($i = 0; $i -lt $Phones.Count; $i++) {
+        Write-Host "      $($i + 1)) $($Phones[$i].Serial)  $(Get-StateText $Phones[$i].State), $(Get-ModelText $Phones[$i].Model)"
+    }
+    $a = Read-Answer '    Which one is the phone to work on? Type its number (anything else stops)'
+    if ($a -match '^\d{1,2}$' -and [int]$a -ge 1 -and [int]$a -le $Phones.Count) { return $Phones[[int]$a - 1] }
+    Stop-Install 'No phone chosen. Nothing was written.'
+}
+
+# Looks once for the phone of this run: { Serial; State }, or $null when it is not
+# there now. The first time it chooses it, and from then on only that serial counts.
+# Phones of another model, and those that were there before a full install started,
+# are left alone; if more than one is left, it asks.
+function Find-Phone([switch]$FastbootOnly) {
+    $all = @(Get-FastbootDevices)
+    if (-not $FastbootOnly) { $all += @(Get-AdbDevices) }
+    $fit = @()
+    foreach ($p in $all) {
+        if ($script:PhoneSerial) {
+            if ($p.Serial -cne $script:PhoneSerial) { continue }
+        } elseif ($script:OtherPhones -ccontains $p.Serial) { continue }
+        if (@('fastboot', 'device', 'recovery', 'sideload', 'unauthorized') -notcontains $p.State) { continue }
+        $m = Get-PhoneModel $p
+        if ($m -and $m -ne $Device) {
+            if ($script:PhoneSerial) {
+                Stop-Install "The phone $($p.Serial) is not a $($PhoneName) ($(Get-ModelText $m)). Check the -Device and -Serial options. Nothing was written."
+            }
+            $script:OtherPhones += $p.Serial
+            Write-Info "$($p.Serial) is not a $($Phone.Phone) ($(Get-ModelText $m)): it is not touched."
+            continue
+        }
+        $fit += [pscustomobject]@{ Serial = $p.Serial; State = $p.State; Model = $m }
+    }
+    if ($fit.Count -eq 0) { return $null }
+    $pick = $fit[0]
+    if ($fit.Count -gt 1) { $pick = Read-PhoneChoice $fit }
+    if (-not $script:PhoneSerial) {
+        $script:PhoneSerial = $pick.Serial
+        Write-Ok "Phone $($pick.Serial), $(Get-StateText $pick.State), $(Get-ModelText $pick.Model)."
+    }
+    return $pick
+}
+
+# A full install starts with the phone in mass storage mode: what is on adb or in
+# fastboot at that moment is another phone.
+function Save-OtherPhones {
+    foreach ($p in (@(Get-FastbootDevices) + @(Get-AdbDevices))) {
+        if ($p.Serial -ceq $script:PhoneSerial) { continue }
+        $script:OtherPhones += $p.Serial
+        Write-Info "$($p.Serial) is another phone, $(Get-StateText $p.State): it is not touched."
+    }
+}
+
+# adb or fastboot arguments with the serial of the chosen phone. Without one it
+# stops: a command must never reach a phone that was not chosen.
+function Add-Serial([string[]]$Arguments) {
+    if (-not $script:PhoneSerial) { Stop-Install "No phone chosen before '$($Arguments[0])' (error of the installer). Nothing was sent." }
+    return (@('-s', $script:PhoneSerial) + $Arguments)
+}
+function Invoke-Adb([string[]]$Arguments, [int]$TimeoutSec = 60) {
+    return (Invoke-Tool $script:Adb (Add-Serial $Arguments) $TimeoutSec)
+}
+
+# State of the chosen phone on adb, '' when it is not there.
+function Get-AdbState {
+    foreach ($d in @(Get-AdbDevices)) {
+        if ($d.Serial -ceq $script:PhoneSerial) { return $d.State }
+    }
+    return ''
 }
 
 function Wait-AdbState([string[]]$States, [int]$TimeoutSec, [string]$Hint) {
@@ -422,16 +545,11 @@ function Wait-AdbState([string[]]$States, [int]$TimeoutSec, [string]$Hint) {
     $nextHint = (Get-Date).AddSeconds(45)
     $authHint = $false
     while ((Get-Date) -lt $deadline) {
-        $d = @(Get-AdbDevices)
-        if ($d.Count -gt 1) {
-            Stop-Install 'More than one Android device is connected to adb. Disconnect the others and run the installer again.'
-        }
-        if ($d.Count -eq 1) {
-            if ($States -contains $d[0].State) { return $d[0].State }
-            if ($d[0].State -eq 'unauthorized' -and -not $authHint) {
-                Write-Info 'Allow USB debugging on the phone screen (tick "Always allow").'
-                $authHint = $true
-            }
+        $state = Get-AdbState
+        if ($States -contains $state) { return $state }
+        if ($state -eq 'unauthorized' -and -not $authHint) {
+            Write-Info 'Allow USB debugging on the phone screen (tick "Always allow").'
+            $authHint = $true
         }
         if ($Hint -and (Get-Date) -gt $nextHint) {
             Write-Info $Hint
@@ -446,11 +564,7 @@ function Wait-Fastboot([int]$TimeoutSec, [string]$Hint) {
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     $nextHint = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $deadline) {
-        $d = @(Get-FastbootDevices)
-        if ($d.Count -gt 1) {
-            Stop-Install 'More than one device is in fastboot mode. Disconnect the others and run the installer again.'
-        }
-        if ($d.Count -eq 1) { return $true }
+        if (Find-Phone -FastbootOnly) { return $true }
         if ($Hint -and (Get-Date) -gt $nextHint) {
             Write-Info $Hint
             $nextHint = (Get-Date).AddSeconds(45)
@@ -462,14 +576,14 @@ function Wait-Fastboot([int]$TimeoutSec, [string]$Hint) {
 
 function Invoke-Fastboot([string[]]$Arguments, [int]$TimeoutSec) {
     Write-Info ('fastboot ' + ($Arguments -join ' '))
-    $r = Invoke-Tool $script:Fastboot $Arguments $TimeoutSec
+    $r = Invoke-Tool $script:Fastboot (Add-Serial $Arguments) $TimeoutSec
     foreach ($l in (Get-Lines ($r.Out + "`n" + $r.Err))) { Write-Info "  $l" }
     if ($r.TimedOut) { Stop-Install "fastboot $($Arguments[0]) did not finish within $TimeoutSec s." }
     if ($r.ExitCode -ne 0) { Stop-Install "fastboot $($Arguments[0]) failed (exit code $($r.ExitCode))." }
 }
 
 function Send-File([string]$Local, [string]$Remote) {
-    $r = Invoke-Tool $script:Adb @('push', $Local, $Remote) 300
+    $r = Invoke-Adb @('push', $Local, $Remote) 300
     if ($r.TimedOut -or $r.ExitCode -ne 0) {
         Stop-Install "Could not copy $Local to the phone: $(($r.Out + ' ' + $r.Err).Trim())"
     }
@@ -490,7 +604,7 @@ function Wait-TwrpShell([int]$TimeoutSec) {
     if (-not (Wait-AdbState @('recovery') $TimeoutSec '')) { return $false }
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     while ((Get-Date) -lt $deadline) {
-        $r = Invoke-Tool $script:Adb @('shell', 'echo cityman-shell-ok') 15
+        $r = Invoke-Adb @('shell', 'echo cityman-shell-ok') 15
         if (-not $r.TimedOut -and $r.Out -match 'cityman-shell-ok') {
             Send-Helper
             return $true
@@ -506,7 +620,7 @@ function Wait-TwrpShell([int]$TimeoutSec) {
 function Invoke-Helper([string]$Arguments, [int]$TimeoutSec = 120, [switch]$AllowFail, [switch]$Quiet) {
     $attempts = 4
     for ($i = 1; $i -le $attempts; $i++) {
-        $r = Invoke-Tool $script:Adb @('shell', "bash $RemoteHelper $Arguments") $TimeoutSec
+        $r = Invoke-Adb @('shell', "bash $RemoteHelper $Arguments") $TimeoutSec
         if ($r.TimedOut) { Stop-Install "The phone did not answer within $TimeoutSec s ($Arguments)." }
         $lines = @(Get-Lines $r.Out)
         $results = @($lines | Where-Object { $_ -match '^RESULT=' })
@@ -537,7 +651,7 @@ function Write-TwrpDiagnostics {
     Write-Info 'For a bug report (also in the log of this run):'
     $d = Invoke-Tool $script:Adb @('devices', '-l') 30
     foreach ($l in (Get-Lines ($d.Out + "`n" + $d.Err))) { Write-Info "  adb devices: $l" }
-    $r = Invoke-Tool $script:Adb @('shell', 'tail -n 40 /tmp/recovery.log') 30
+    $r = Invoke-Adb @('shell', 'tail -n 40 /tmp/recovery.log') 30
     foreach ($l in (Get-Lines ($r.Out + "`n" + $r.Err))) { Write-Info "  recovery.log: $l" }
 }
 
@@ -552,7 +666,7 @@ function Wait-Twrp([switch]$NeedOrs) {
     $deadline = (Get-Date).AddSeconds(120)
     $shellOk = $false
     while ((Get-Date) -lt $deadline) {
-        $r = Invoke-Tool $script:Adb @('shell', 'echo cityman-shell-ok') 15
+        $r = Invoke-Adb @('shell', 'echo cityman-shell-ok') 15
         if (-not $r.TimedOut -and $r.Out -match 'cityman-shell-ok') { $shellOk = $true; break }
         Start-Sleep -Seconds 3
     }
@@ -564,14 +678,14 @@ function Wait-Twrp([switch]$NeedOrs) {
         $said = ''
         while ((Get-Date) -lt $deadline) {
             # Blocks while the TWRP interface is not up; returns once TWRP reads commands.
-            $r = Invoke-Tool $script:Adb @('shell', 'twrp print cityman-twrp-ready') 20
+            $r = Invoke-Adb @('shell', 'twrp print cityman-twrp-ready') 20
             $said = (($r.Out + ' ' + $r.Err) -replace '\s+', ' ').Trim()
             if ($r.TimedOut) { $said = ("no answer within 20 s " + $said).Trim() }
             if (-not $r.TimedOut -and $r.ExitCode -eq 0 -and $said -notmatch 'does not appear to be running') {
                 $ready = $true
                 break
             }
-            if ($r.TimedOut) { [void](Invoke-Tool $script:Adb @('shell', "pkill -f 'twrp [p]rint'") 15) }
+            if ($r.TimedOut) { [void](Invoke-Adb @('shell', "pkill -f 'twrp [p]rint'") 15) }
             if ((Get-Date) -gt $nextHint) {
                 Write-Info "Still waiting for TWRP to accept commands (adb said: $said)."
                 Write-Info 'If TWRP on the phone shows a question or a password screen, answer it (swipe, or Cancel).'
@@ -597,7 +711,7 @@ function Wait-Twrp([switch]$NeedOrs) {
 # Runs a TWRP command ('twrp format data', 'twrp wipe cache', ...).
 function Invoke-Twrp([string]$Command, [int]$TimeoutSec) {
     Write-Info "twrp $Command"
-    $r = Invoke-Tool $script:Adb @('shell', "twrp $Command") $TimeoutSec
+    $r = Invoke-Adb @('shell', "twrp $Command") $TimeoutSec
     $text = ($r.Out + "`n" + $r.Err) -replace "`r", ''
     foreach ($l in (Get-Lines $text)) { Write-Info "  $l" }
     if ($r.TimedOut) { Stop-Install "TWRP did not finish '$Command' within $TimeoutSec s." }
@@ -632,12 +746,16 @@ function Find-RomChecksum([string]$Path) {
     Stop-Install "No SHA-256 found for $name. Put the SHA256SUMS file from the download page next to the zip, or pass -RomSha256 <hash>."
 }
 
+function Get-RomZips {
+    return @(Get-ChildItem -LiteralPath (Join-Parts @($Root, 'rom')) -Filter $RomFilter -File -ErrorAction SilentlyContinue)
+}
+
 function Resolve-Rom {
     Write-Step 'Checking the ROM'
     $path = $Rom
     if (-not $path) {
         $dir = Join-Parts @($Root, 'rom')
-        $zips = @(Get-ChildItem -LiteralPath $dir -Filter $RomFilter -File -ErrorAction SilentlyContinue)
+        $zips = @(Get-RomZips)
         if ($zips.Count -eq 0) {
             Stop-Install "No ROM found. Put lineage-$($Phone.Lineage)-...-UNOFFICIAL-$Device.zip and its SHA256SUMS in $dir, or pass -Rom <path>."
         }
@@ -846,6 +964,18 @@ function Test-IsAdmin {
     return (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Select-Device {
+    Write-Host ''
+    Write-Host '  1) Lumia 950 XL'
+    Write-Host '  2) Lumia 950      - no ROM for it yet: the installer prepares the phone.'
+    Write-Host ''
+    switch (Read-Answer '  Which phone? 1 or 2') {
+        '1' { return 'cityman' }
+        '2' { return 'talkman' }
+        default { Stop-Install 'No phone chosen.' }
+    }
+}
+
 function Select-Mode {
     Write-Host ''
     Write-Host '  1) Full install   - phone still on Windows, unlocked with WPInternals.'
@@ -895,7 +1025,7 @@ function Install-Efiesp {
         Write-Warn 'This EFIESP already has LK (emmc_appsboot.mbn): Android was installed on this phone before.'
         Write-Info 'Full is for a phone still on Windows. If the phone starts LK or Android, choose Clean'
         Write-Info '(erases all data) or Update (keeps data) instead.'
-        Write-Info 'If an earlier full install stopped after this step, run: installer.bat -Mode Full -Resume Partition'
+        Write-Info "If an earlier full install stopped after this step, run: $(Get-ResumeCommand 'Partition')"
         Confirm-Word 'Run the full install anyway (EFIESP, Android partitions and provisioning are done again)?' 'FULL' 'Stopped: nothing was written. Run the installer again and choose Clean or Update.'
     }
     if (Test-IsWindows) {
@@ -918,7 +1048,9 @@ function Install-Efiesp {
         @{ Src = 'ui/boot.ums.waiting.bmpx'; Dst = (Join-Parts @($bootDir, 'ui', 'boot.ums.waiting.bmpx')) },
         @{ Path = $script:LkPath; Dst = (Join-Parts @($efi, 'emmc_appsboot.mbn')) }
     )
-    Confirm-Word "EFIESP: $efi. The BCD is replaced and the Developer Menu, boot shim, Stage2 and LK (with the bootloader menu) are copied there (the files they replace are backed up first)." 'YES' 'Stopped before changing EFIESP. Nothing was written.'
+    $lkKind = 'LK (with the bootloader menu)'
+    if ($OfficialLk) { $lkKind = 'the official LK' }
+    Confirm-Word "EFIESP: $efi. The BCD is replaced and the Developer Menu, boot shim, Stage2 and $lkKind are copied there (the files they replace are backed up first)." 'YES' 'Stopped before changing EFIESP. Nothing was written.'
 
     $bk = Join-Parts @($script:BackupDir, 'EFIESP')
     foreach ($c in $copies) {
@@ -946,7 +1078,7 @@ function Install-Efiesp {
     Write-Info '3. The phone prints some text, then shows the LK menu (fastboot). With the official LK the screen goes black.'
     Write-Info "   If Device Manager shows an unknown 'Android' device, install the Android USB driver: $UsbDriverUrl"
     if (-not (Wait-Fastboot 900 'Waiting for the phone in fastboot (LK)...')) {
-        Stop-Install 'The phone did not appear in fastboot within 15 minutes. EFIESP is prepared: once the phone is in LK, run: installer.bat -Mode Full -Resume Partition'
+        Stop-Install ('The phone did not appear in fastboot within 15 minutes. EFIESP is prepared: once the phone is in LK, run: ' + (Get-ResumeCommand 'Partition'))
     }
     Write-Ok 'Phone in LK (fastboot).'
 }
@@ -965,7 +1097,7 @@ function Backup-Provisioned {
         $name = "$p.bin"
         if (-not $sums.ContainsKey($name)) { Stop-Install "The phone did not back up $p. Nothing was erased." }
         $local = Join-Parts @($dir, $name)
-        $pull = Invoke-Tool $script:Adb @('pull', "/tmp/cityman-backup/$name", $local) 300
+        $pull = Invoke-Adb @('pull', "/tmp/cityman-backup/$name", $local) 300
         if ($pull.TimedOut -or $pull.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $local)) {
             Stop-Install "Could not copy the backup of $p to the PC: $(($pull.Out + ' ' + $pull.Err).Trim()). Nothing was erased."
         }
@@ -977,8 +1109,19 @@ function Backup-Provisioned {
 }
 
 function Save-PartitionTable([string]$Name) {
-    $r = Invoke-Tool $script:Adb @('shell', 'parted /dev/block/mmcblk0 unit s print') 60
+    $r = Invoke-Adb @('shell', 'parted /dev/block/mmcblk0 unit s print') 60
     Set-Content -LiteralPath (Join-Parts @($script:BackupDir, $Name)) -Value ($r.Out -replace "`r", '') -Encoding Ascii
+}
+
+# The command that resumes a full install, with the options that change what it does.
+function Get-ResumeCommand([string]$Step) {
+    $c = 'installer.bat'
+    if ($Device -ne 'cityman') { $c += " -Device $Device" }
+    $c += " -Mode Full -Resume $Step"
+    if ($PrepareOnly) { $c += ' -PrepareOnly' }
+    if ($OfficialLk) { $c += ' -OfficialLk' }
+    if ($Serial) { $c += " -Serial $Serial" }
+    return $c
 }
 
 # In TWRP, before anything is written: the phone must be the chosen one.
@@ -1003,16 +1146,16 @@ function Invoke-Partitioning {
         $m = $_.Exception.Message -replace '^INSTALLER: ', ''
         Stop-Install ("$m`n" +
             "Nothing was erased: Windows and its partitions are still on the phone, but the phone now starts LK instead of Windows.`n" +
-            "To try again, leave the phone connected and run: installer.bat -Mode Full -Resume Partition`n" +
+            "To try again, leave the phone connected and run: $(Get-ResumeCommand 'Partition')`n" +
             "To go back to Windows instead, start the phone in mass storage mode with WPInternals and copy the files from the EFIESP folder of the first run's backup (backups\$Device-<date>\EFIESP) back to the phone's EFIESP drive.")
     }
 
-    Confirm-Word "These Windows partitions will be DELETED: $found. Windows will no longer start. The Android partitions are created in their place." 'ERASE' "Stopped before partitioning. Nothing was erased. Backups: $($script:BackupDir)"
+    Confirm-Word "Phone $($script:PhoneSerial): these Windows partitions will be DELETED: $found. Windows will no longer start. The Android partitions are created in their place." 'ERASE' "Stopped before partitioning. Nothing was erased. Backups: $($script:BackupDir)"
     Send-File (Join-Parts @($script:WorkDir, 'partition.sh')) '/tmp/partition.sh'
     Write-Info 'Running partition.sh (official, with the exact-name fix). This takes a few minutes.'
     # partition.sh asks "... not found, proceed?" for each missing Windows partition;
     # the list was confirmed above, so the answers are 'y'.
-    [void](Invoke-Console $script:Adb @('shell', 'cd / && yes y | bash /tmp/partition.sh'))
+    [void](Invoke-Console $script:Adb (Add-Serial @('shell', 'cd / && yes y | bash /tmp/partition.sh')))
 
     Assert-AndroidLayout
     Save-PartitionTable 'partition-table-after.txt'
@@ -1039,10 +1182,11 @@ function Assert-AndroidLayout {
 # older installer stopped at the partition check): check the layout and LK before
 # rebooting, since without LK in aboot the phone would not reach fastboot.
 function Test-ResumedLayout {
-    $d = @(Get-AdbDevices)
-    if ($d.Count -ne 1 -or $d[0].State -ne 'recovery') { return }
+    $p = Find-Phone
+    if (-not $p -or $p.State -ne 'recovery') { return }
     Write-Step 'Checking the Android partitions and LK before rebooting (phone still in TWRP)'
     Wait-Twrp
+    Test-Soc
     Assert-AndroidLayout
     Save-PartitionTable 'partition-table-after.txt'
     Write-Ok 'Android partitions in place, LK in aboot.'
@@ -1051,9 +1195,9 @@ function Test-ResumedLayout {
 function Invoke-RecoveryAndModem {
     Write-Step 'Recovery and modem images (official installer step)'
     Write-Info 'Rebooting to the bootloader...'
-    [void](Invoke-Tool $script:Adb @('reboot', 'bootloader') 30)
+    [void](Invoke-Adb @('reboot', 'bootloader') 30)
     if (-not (Wait-Fastboot 300 'Waiting for LK (fastboot). If the phone stays on a black screen without fastboot, hold the power key to restart it.')) {
-        Stop-Install 'The phone did not come back in fastboot. Restart it (hold power); once it is in LK, run: installer.bat -Mode Full -Resume Modem'
+        Stop-Install ('The phone did not come back in fastboot. Restart it (hold power); once it is in LK, run: ' + (Get-ResumeCommand 'Modem'))
     }
     # The official installer flashes its TWRP here; the newer one is flashed
     # instead (LK on this phone does not start the recovery partition anyway).
@@ -1073,7 +1217,7 @@ function Invoke-Provisioning {
     Write-Step 'Provisioning (official installer step): MAC addresses and modem data'
     [void](Invoke-Helper 'pre-provision')
     Send-File (Join-Parts @($script:WorkDir, 'provision.sh')) '/tmp/provision.sh'
-    $r = Invoke-Tool $script:Adb @('shell', 'cd / && bash /tmp/provision.sh') 300
+    $r = Invoke-Adb @('shell', 'cd / && bash /tmp/provision.sh') 300
     foreach ($l in (Get-Lines ($r.Out + "`n" + $r.Err))) { Write-Info "  $l" }
     if ($r.TimedOut) { Stop-Install 'provision.sh did not finish within 5 minutes.' }
     $chk = Invoke-Helper 'check-provision' 180 -AllowFail
@@ -1082,7 +1226,7 @@ function Invoke-Provisioning {
     } else {
         Write-Warn "Provisioning check failed: $($chk.Message)"
         Write-Warn "The originals are in $($script:BackupDir)\provisioned. Without them Wi-Fi/Bluetooth may use random MAC addresses or the modem may lack its data."
-        Confirm-Word 'Install the ROM anyway?' 'CONTINUE' 'Stopped after provisioning. The phone is partitioned: to provision again run installer.bat -Mode Full -Resume Modem (or Clean mode to install the ROM without provisioning).'
+        Confirm-Word 'Install the ROM anyway?' 'CONTINUE' "Stopped after provisioning. The phone is partitioned: to provision again run $(Get-ResumeCommand 'Modem') (or Clean mode to install the ROM without provisioning)."
     }
 }
 
@@ -1127,15 +1271,14 @@ function Enter-SideloadMode([string]$Path) {
             Write-Info "TWRP is not in sideload mode yet, retrying ($t/6)..."
             Start-Sleep -Seconds 10
         }
-        $p = New-ToolProcess $script:Adb @('shell', 'twrp sideload')
+        $p = New-ToolProcess $script:Adb (Add-Serial @('shell', 'twrp sideload'))
         [void]$p.StandardOutput.ReadToEndAsync()
         [void]$p.StandardError.ReadToEndAsync()
         $deadline = (Get-Date).AddSeconds(25)
         $entered = $false
         while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 2
-            $d = @(Get-AdbDevices)
-            if ($d.Count -eq 1 -and $d[0].State -eq 'sideload') { $entered = $true; break }
+            if ((Get-AdbState) -eq 'sideload') { $entered = $true; break }
         }
         try { if (-not $p.HasExited) { $p.Kill() } } catch { }
         $p.Dispose()
@@ -1150,7 +1293,7 @@ function Invoke-Sideload([string]$Path, [string]$What, [string]$Duration) {
     if ($from -notmatch '^\d+$') { $from = '0' }
     Enter-SideloadMode $Path
     Write-Info "Sending the $What. TWRP installs it while it arrives: $Duration."
-    $rc = Invoke-Console $script:Adb @('sideload', $Path)
+    $rc = Invoke-Console $script:Adb (Add-Serial @('sideload', $Path))
     if ($rc -ne 0) {
         Write-Info "adb sideload ended with code $rc. TWRP often reports a transfer error at the end even when the install worked: checking the TWRP log."
     }
@@ -1217,21 +1360,12 @@ function Test-GappsNeeded {
 
 function Enter-Fastboot {
     Write-Step 'Looking for the phone'
-    $fb = @(Get-FastbootDevices)
-    if ($fb.Count -gt 1) { Stop-Install 'More than one device is in fastboot mode. Disconnect the others.' }
-    if ($fb.Count -eq 1) { Write-Ok 'Phone in LK (fastboot).'; return }
-    $d = @(Get-AdbDevices)
-    if ($d.Count -gt 1) { Stop-Install 'More than one Android device is connected to adb. Disconnect the others.' }
-    if ($d.Count -eq 1 -and $d[0].State -eq 'unauthorized') {
+    $p = Find-Phone
+    if ($p -and $p.State -eq 'unauthorized') {
         Write-Info 'Allow USB debugging on the phone screen (tick "Always allow").'
-        $st = Wait-AdbState @('device') 180 ''
-        if ($st) { $d = @(Get-AdbDevices) }
+        if (Wait-AdbState @('device') 180 '') { $p = Find-Phone }
     }
-    if ($d.Count -eq 1 -and @('device', 'recovery', 'sideload') -contains $d[0].State) {
-        Write-Info "Phone found ($($d[0].State)): rebooting it to the bootloader."
-        [void](Invoke-Tool $script:Adb @('reboot', 'bootloader') 30)
-        Start-Sleep -Seconds 5
-    } else {
+    if (-not $p) {
         Write-Info 'Phone not found. Connect it and either start Android with USB debugging enabled,'
         Write-Info 'or put it in the LK bootloader (fastboot). If Android keeps restarting (boot loop),'
         Write-Info 'leave it connected: it is sent to the bootloader as soon as it shows up on adb.'
@@ -1241,13 +1375,10 @@ function Enter-Fastboot {
     $deadline = (Get-Date).AddSeconds(600)
     $nextHint = (Get-Date).AddSeconds(45)
     while ((Get-Date) -lt $deadline) {
-        $fb = @(Get-FastbootDevices)
-        if ($fb.Count -gt 1) { Stop-Install 'More than one device is in fastboot mode. Disconnect the others.' }
-        if ($fb.Count -eq 1) { Write-Ok 'Phone in LK (fastboot).'; return }
-        $d = @(Get-AdbDevices)
-        if ($d.Count -eq 1 -and @('device', 'recovery', 'sideload') -contains $d[0].State) {
-            Write-Info "Phone found ($($d[0].State)): rebooting it to the bootloader."
-            [void](Invoke-Tool $script:Adb @('reboot', 'bootloader') 30)
+        if ($p -and $p.State -eq 'fastboot') { Write-Ok 'Phone in LK (fastboot).'; return }
+        if ($p -and @('device', 'recovery', 'sideload') -contains $p.State) {
+            Write-Info "Phone found ($($p.State)): rebooting it to the bootloader."
+            [void](Invoke-Adb @('reboot', 'bootloader') 30)
             Start-Sleep -Seconds 5
         }
         if ((Get-Date) -gt $nextHint) {
@@ -1255,13 +1386,14 @@ function Enter-Fastboot {
             $nextHint = (Get-Date).AddSeconds(45)
         }
         Start-Sleep -Seconds 2
+        $p = Find-Phone
     }
     Stop-Install 'The phone did not appear in fastboot or on adb within 10 minutes.'
 }
 
 function Restart-Phone {
     Write-Step 'Rebooting to Android'
-    [void](Invoke-Tool $script:Adb @('reboot') 30)
+    [void](Invoke-Adb @('reboot') 30)
     Write-Ok 'Done. The first boot takes several minutes (longer after a clean install).'
 }
 
@@ -1270,12 +1402,18 @@ function Write-Backups {
 }
 
 function Invoke-Main {
+    $menu = -not $Mode
+    if ($menu -and -not $DeviceGiven) { Set-Phone (Select-Device) }
     Write-Host ''
     Write-Host "LineageOS $($Phone.Lineage) (Android $($Phone.Android)) installer for the $PhoneName" -ForegroundColor White
     Write-Host 'Unofficial, experimental. Your warranty is void; you do this at your own risk.'
 
     $mode = $Mode
-    if (-not $mode) { $mode = Select-Mode }
+    if ($menu) { $mode = Select-Mode }
+    if ($menu -and $mode -eq 'Full' -and -not $PrepareOnly -and -not $Rom -and @(Get-RomZips).Count -eq 0) {
+        Write-Info "There is no ROM for the $PhoneName in the rom folder."
+        if (Confirm-YesNo 'Prepare the phone without a ROM (LK, partitions, recovery, modem)? The ROM can be installed later') { $script:PrepareOnly = $true }
+    }
     if ($Resume -and $mode -ne 'Full') { Stop-Install '-Resume is only for the Full mode.' }
     if ($PrepareOnly -and $mode -eq 'Clean') { Stop-Install '-PrepareOnly is for the Full mode (all but the ROM) and the Update mode (only the LK).' }
     if ($OfficialLk -and $mode -ne 'Full') { Stop-Install '-OfficialLk is only for the Full mode. To leave the LK of the phone as it is use -KeepLk.' }
@@ -1286,6 +1424,7 @@ function Invoke-Main {
         if ($PrepareOnly) { $list += '-PrepareOnly' }
         if ($OfficialLk) { $list += '-OfficialLk' }
         if ($Resume) { $list += '-Resume'; $list += $Resume }
+        if ($Serial) { $list += '-Serial'; $list += $Serial }
         foreach ($n in @('Rom', 'Gapps', 'Twrp', 'EfiEsp', 'OfficialDir', 'AdbPath', 'FastbootPath')) {
             $v = Get-Variable -Name $n -ValueOnly
             if ($v) { $list += "-$n"; $list += (Get-FullPath $v) }
@@ -1324,6 +1463,7 @@ function Invoke-Main {
             Write-Info ''
             Write-Info 'Requirements: phone unlocked with WPInternals, battery above 50%, Android USB driver installed.'
             if ($Resume -eq '') {
+                Save-OtherPhones
                 Install-Efiesp
             } else {
                 Write-Info "Resuming the full install at: $Resume."
@@ -1331,10 +1471,10 @@ function Invoke-Main {
                 Enter-Fastboot
             }
             if ($Resume -ne 'Modem') {
-                $script:RetryHint = ' with: installer.bat -Mode Full -Resume Partition'
+                $script:RetryHint = ' with: ' + (Get-ResumeCommand 'Partition')
                 Invoke-Partitioning
             }
-            $script:RetryHint = ' with: installer.bat -Mode Full -Resume Modem'
+            $script:RetryHint = ' with: ' + (Get-ResumeCommand 'Modem')
             Invoke-RecoveryAndModem
             Start-RomTwrp
             Invoke-Provisioning
@@ -1344,7 +1484,7 @@ function Invoke-Main {
             Enter-Fastboot
             Start-RomTwrp
             [void](Invoke-Helper 'check-android')
-            Confirm-Word 'Clean install: ALL data on the phone is erased, internal storage included.' 'ERASE' 'Stopped before erasing. Nothing was written; the phone is in TWRP.'
+            Confirm-Word "Clean install: ALL data on the phone $($script:PhoneSerial) is erased, internal storage included." 'ERASE' 'Stopped before erasing. Nothing was written; the phone is in TWRP.'
             Update-Lk
             Invoke-Wipe
         }

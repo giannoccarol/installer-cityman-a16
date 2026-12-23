@@ -1,11 +1,24 @@
 #!/usr/bin/env bash
 # Fake fastboot for tests/run-flow-tests.sh. State lives in $FAKE_STATE.
-S=${FAKE_STATE:?}
-echo "fastboot $*" >> "$S/calls.log"
+# FAKE_LK: model given by the LK (cityman, talkman); empty = the official LK, which
+# does not say it. FAKE_OTHERS and the serials: see fake/adb and fake/common.sh.
+. "${0%/*}/common.sh"
+fake_start fastboot "$@"; set -- "${FAKE_ARGS[@]}"
 state=$(cat "$S/state")
 case "$1" in
     devices)
-        [ "$state" = fastboot ] && printf 'f24efc25\tfastboot\n'
+        if [ "$state" = msd ]; then
+            # Mass storage: the phone is restarted into LK after EFIESP is prepared.
+            n=0; [ -f "$S/n-msd" ] && n=$(cat "$S/n-msd"); n=$((n + 1)); echo $n > "$S/n-msd"
+            [ $n -ge 3 ] && { echo fastboot > "$S/state"; state=fastboot; }
+        fi
+        others fastboot
+        [ "$state" = fastboot ] && printf '%s\tfastboot\n' $SERIAL
+        exit 0 ;;
+    getvar)
+        [ "$state" = fastboot ] || exit 1
+        [ -n "${FAKE_LK:-}" ] && set -- "$1" "$2" "microsoft,$FAKE_LK"
+        echo "$2: ${3:-}" >&2; echo "Finished. Total time: 0.001s" >&2
         exit 0 ;;
     boot)
         [ "$state" = fastboot ] || { echo "< waiting for any device >" >&2; exit 1; }
