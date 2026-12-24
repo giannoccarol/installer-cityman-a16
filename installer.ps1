@@ -966,8 +966,13 @@ function Test-IsAdmin {
 
 function Select-Device {
     Write-Host ''
-    Write-Host '  1) Lumia 950 XL'
-    Write-Host '  2) Lumia 950      - no ROM for it yet: the installer prepares the phone.'
+    # Names and versions from the table above, so that they follow it.
+    $n = 0
+    foreach ($k in @('cityman', 'talkman')) {
+        $n++
+        $p = $Profiles[$k]
+        Write-Host ('  {0}) {1,-12}  - LineageOS {2} (Android {3})' -f $n, $p.Phone, $p.Lineage, $p.Android)
+    }
     Write-Host ''
     switch (Read-Answer '  Which phone? 1 or 2') {
         '1' { return 'cityman' }
