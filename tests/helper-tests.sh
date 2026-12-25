@@ -104,6 +104,9 @@ want=$(head -c 8192 "$T/byname/boot" | sha256sum | cut -d' ' -f1)
 expect 'boot-sha: size multiple of 4096' "^RESULT=OK:$want$" sh "$H" boot-sha 8192
 want=$(head -c 5000 "$T/byname/boot" | sha256sum | cut -d' ' -f1)
 expect 'boot-sha: other size' "^RESULT=OK:$want$" sh "$H" boot-sha 5000
+mkparts system
+{ head -c 4096 /dev/zero; printf gDla; head -c 8192 /dev/zero; } > "$T/byname/system"
+expect 'installed-version: super partition (7.3 kernel)' '^RESULT=OK:layout=super$' sh "$H" installed-version
 expect 'boot-sha: rejects a bad size' '^RESULT=FAIL:usage' sh "$H" boot-sha 12a
 
 if [ -w /tmp ] && [ ! -e /tmp/recovery.log ]; then

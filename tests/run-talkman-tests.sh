@@ -4,6 +4,7 @@
 # Needs: pwsh, python3, unzip.
 #
 #   tests/run-talkman-tests.sh OFFICIAL_DIR OFFICIAL_TWRP TWRP_IMG
+#   Full paths, or the links of the test copy point nowhere.
 #     OFFICIAL_DIR   the official installer, commit be3ed232 (branch main). A checkout of
 #                    cityman-temp works too: files that differ get their checksum in the
 #                    copy only.
@@ -23,20 +24,25 @@ cp "$OFFICIAL/partition.sh" "$OFFICIAL/provision.sh" "$T/official/"
 for f in Stage2.efi emmc_appsboot.mbn; do
     echo "$(sha "$OFFICIAL/DATA/$f")  official-talkman/DATA/$f" >> "$REPO/checksums.sha256"
 done
-mkrom() {  # mkrom FILE SDK DEVICES
+mkrom() {  # mkrom FILE SDK DEVICES [entry]
     python3 -I - "$@" <<'PY'
 import os, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'w') as z:
     z.writestr('META-INF/com/android/metadata', 'post-sdk-level=%s\npre-device=%s\n' % tuple(sys.argv[2:4]))
     z.writestr('META-INF/com/google/android/update-binary', 'fake')
     z.writestr('boot.img', b'ANDROID!' + os.urandom(3 * 4096 - 8))
+    for name in sys.argv[4:]:
+        z.writestr(name, 'fake')
 PY
 }
 ROM="$T/rom/lineage-24.0-20261230-UNOFFICIAL-talkman.zip"; mkrom "$ROM" 37 talkman,bullhead
 XL="$T/rom/lineage-24.0-20261221-UNOFFICIAL-cityman.zip"; mkrom "$XL" 37 cityman
+# The build with the 7.3 kernel, and a package of Google apps
+K7="$T/rom/lineage-24.0-20261231-UNOFFICIAL-talkman_mainline.zip"; mkrom "$K7" 37 talkman,talkman_mainline backuptool.sh super.00.gz
+python3 -I -c "import sys,zipfile; zipfile.ZipFile(sys.argv[1],'w').writestr('META-INF/com/google/android/update-binary','gapps')" "$T/gapps.zip"
 (cd "$T/rom" && sha256sum *.zip > SHA256SUMS)
 LK_SHA=$(sha "$REPO/lk/talkman/emmc_appsboot.mbn"); OFF_LK_SHA=$(sha "$OFFICIAL/DATA/emmc_appsboot.mbn")
-TWRP_SHA=$(sha "$TWRP"); OFF_TWRP_SHA=$(sha "$OFF_TWRP"); MODEM_SHA=$(sha "$OFFICIAL/DATA/modem.img"); ROM_SHA=$(sha "$ROM")
+TWRP_SHA=$(sha "$TWRP"); OFF_TWRP_SHA=$(sha "$OFF_TWRP"); MODEM_SHA=$(sha "$OFFICIAL/DATA/modem.img"); ROM_SHA=$(sha "$ROM"); K7_SHA=$(sha "$K7"); GAPPS_SHA=$(sha "$T/gapps.zip")
 
 # run NAME SOC STATE STDIN [installer args...]; each run has its own copy and EFIESP,
 # so the runs go on at the same time.
@@ -46,7 +52,9 @@ run() {
     cp -r "$REPO" "$d/inst"; echo original-bcd > "$d/efiesp/EFI/Microsoft/BOOT/BCD"; echo "$state" > "$d/state"
     local dev=(-Device talkman); [ -z "${MENU:-}" ] || dev=()
     # LIMIT: seconds, for the runs that would wait for a phone that is not there.
-    printf '%b' "$input" | FAKE_STATE="$d" FAKE_ROM="$ROM" FAKE_SOC="$soc" timeout "${LIMIT:-0}" pwsh -NoProfile -File "$d/inst/installer.ps1" \
+    # IN_FOLDER: this ROM goes in the rom folder, for the installer to find it.
+    [ -z "${IN_FOLDER:-}" ] || { mkdir -p "$d/inst/rom"; cp "$IN_FOLDER" "$T/rom/SHA256SUMS" "$d/inst/rom/"; }
+    printf '%b' "$input" | FAKE_STATE="$d" FAKE_ROM="${USED_ROM:-$ROM}" FAKE_SOC="$soc" timeout "${LIMIT:-0}" pwsh -NoProfile -File "$d/inst/installer.ps1" \
         -NoElevate -AdbPath "$HERE/fake/adb" -FastbootPath "$HERE/fake/fastboot" "${dev[@]}" "$@" > "$d/out.txt" 2>&1
     echo $? > "$d/rc"
 }
@@ -79,6 +87,13 @@ run lk-only-xl 207 fastboot '' -Mode Update -PrepareOnly -Twrp "$TWRP" &
 run clean 251 fastboot 'ERASE\n' -Mode Clean -Twrp "$TWRP" -Rom "$ROM" &
 run clean-xlrom 251 fastboot 'ERASE\n' -Mode Clean -Twrp "$TWRP" -Rom "$XL" &
 run clean-offtwrp 251 fastboot 'ERASE\n' -Mode Clean -Twrp "$OFF_TWRP" -Rom "$ROM" &
+# With the 7.3 kernel: from the rom folder, with Google apps, over both builds, and back.
+IN_FOLDER="$K7" USED_ROM="$K7" run k7-clean 251 fastboot 'ERASE\n' -Mode Clean -Twrp "$TWRP" &
+USED_ROM="$K7" run k7-gapps 251 fastboot 'ERASE\n' -Mode Clean -Twrp "$TWRP" -Rom "$K7" -Gapps "$T/gapps.zip" &
+FAKE_INSTALLED='sdk=37 lineage=24.0 device=talkman gapps=yes' USED_ROM="$K7" run k7-update 251 fastboot '' -Mode Update -Twrp "$TWRP" -Rom "$K7" &
+FAKE_INSTALLED='layout=super' USED_ROM="$K7" run k7-again 251 fastboot '' -Mode Update -Twrp "$TWRP" -Rom "$K7" &
+FAKE_INSTALLED='layout=super' run k7-back 251 fastboot '' -Mode Update -Twrp "$TWRP" -Rom "$ROM" &
+FAKE_INSTALLED='sdk=37 lineage=24.0 device=talkman gapps=yes' run update-gapps 251 fastboot '' -Mode Update -Twrp "$TWRP" -Rom "$ROM" &
 run clean-prepare 251 fastboot '' -Mode Clean -PrepareOnly -Twrp "$TWRP" &
 wait
 
@@ -110,6 +125,12 @@ check lk-only-xl 'a 950 XL keeps its LK' '[ "$(cat rc)" = 1 ] && [ ! -f lk-writt
 check clean 'clean install' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "sideload $ROM_SHA" ] && [ "$(cat lk-written)" = "$LK_SHA" ]'
 check clean-xlrom 'ROM of the 950 XL refused, phone untouched' '[ "$(cat rc)" = 1 ] && ! grep -qE "fastboot boot|reboot" calls.log && grep -q "not for the Lumia 950 (talkman)" out.txt'
 check clean-offtwrp 'official TWRP refused with a ROM' '[ "$(cat rc)" = 1 ] && ! grep -qE "fastboot boot|reboot" calls.log && grep -q "not the expected file" out.txt'
+check k7-clean 'ROM with the 7.3 kernel found in the rom folder and installed' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "sideload $K7_SHA" ] && [ -f wiped ] && grep -q "with the 7.3 kernel" out.txt'
+check k7-gapps 'the new TWRP is started before the Google apps' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "$(printf "sideload %s\nreboot recovery\nsideload %s" $K7_SHA $GAPPS_SHA)" ]'
+check k7-update 'over the 3.10 build with Google apps: no package asked, no wipe' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "sideload $K7_SHA" ] && [ ! -f wiped ] && grep -q "keeps the Google apps" out.txt'
+check k7-again 'over the same build: no question, no wipe' '[ "$(cat rc)" = 0 ] && [ "$(cat installed)" = "sideload $K7_SHA" ] && [ ! -f wiped ]'
+check k7-back 'back to the 3.10 build without formatting: refused' '[ "$(cat rc)" = 1 ] && [ ! -f installed ] && [ ! -f lk-written ] && grep -q "use the Clean mode" out.txt'
+check update-gapps 'a 3.10 build over Google apps still asks for the package' '[ "$(cat rc)" = 1 ] && [ ! -f installed ] && grep -q "has Google apps" out.txt'
 check clean-prepare '-PrepareOnly refused in Clean' '[ "$(cat rc)" = 1 ] && ! grep -qE "fastboot boot|reboot" calls.log'
 echo "passed: $PASS, failed: $FAIL (outputs in $T)"
 [ $FAIL -eq 0 ]

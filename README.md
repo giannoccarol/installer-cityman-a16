@@ -42,7 +42,13 @@ are the same, with the Lumia 950's own files:
 | `twrp\` | `twrp-talkman-a17.img`, TWRP for Android 17 | [release page](https://github.com/giannoccarol/android_device_msft_talkman/releases) of the device tree |
 | `lk\talkman\` | `emmc_appsboot.mbn` and `lk2nd.img`, LK with the bootloader menu on screen | included in this repository |
 | `official-talkman\` | the official installer, branch `main`, commit [`be3ed23`](https://github.com/Android4Lumia950/installer/commit/be3ed2323e6ab020e9f4e22e21d6f8b32c8b2341) | downloaded by the installer in full mode, or put it there yourself |
-| `rom\` | `lineage-24.0-<date>-UNOFFICIAL-talkman.zip` and its `SHA256SUMS` | [release page](https://github.com/giannoccarol/android_device_msft_talkman/releases) of the device tree |
+| `rom\` | `lineage-24.0-<date>-UNOFFICIAL-talkman.zip` (3.10 kernel) or `-talkman_mainline.zip` (7.3 kernel), and its `SHA256SUMS` | release page of the device tree: [3.10](https://github.com/giannoccarol/android_device_msft_talkman/releases), [7.3](https://github.com/giannoccarol/android_device_msft_talkman_mainline/releases) |
+
+**The build with the 7.3 kernel** installs with the same steps. Its zip brings its own TWRP and writes
+it in place of `twrp-talkman-a17.img`, and it keeps the Google apps of the phone through an update by
+itself: for an update leave `gapps\` empty. For a first installation put the package there as usual;
+the installer starts the new TWRP before it installs them. The Update mode takes the phone from the 3.10
+build to this one with the data kept. The way back needs the Clean mode, which erases the data.
 
 Without a ROM use `-PrepareOnly`: it does everything else, and the ROM can be installed later
 with the Clean mode.

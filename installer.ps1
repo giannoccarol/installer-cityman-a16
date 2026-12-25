@@ -52,7 +52,8 @@ param(
     [switch]$PrepareOnly,
     # Full: put the official Android4Lumia950 LK on EFIESP instead of the one in 'lk'.
     [switch]$OfficialLk,
-    # ROM zip. Default: the only lineage-*-<device>.zip for this phone in the 'rom' folder.
+    # ROM zip. Default: the only lineage-*-<device>.zip, or -<device>_mainline.zip (7.3
+    # kernel), for this phone in the 'rom' folder.
     [string]$Rom = '',
     # Expected SHA-256 of the ROM zip. Default: SHA256SUMS (or <zip>.sha256) next to the zip.
     [string]$RomSha256 = '',
@@ -112,7 +113,7 @@ function Set-Phone([string]$Name) {
     $script:Device = $Name
     $script:Phone = $Profiles[$Name]
     $script:PhoneName = "$($script:Phone.Phone) ($Name)"
-    $script:RomFilter = "lineage-$($script:Phone.Lineage)-*-$Name.zip"
+    $script:RomFilter = "lineage-$($script:Phone.Lineage)-*-$Name*.zip"
     $script:OfficialCommit = $script:Phone.OfficialCommit
     $script:OfficialZipUrl = "https://github.com/Android4Lumia950/installer/archive/$($script:OfficialCommit).zip"
     $script:TwrpReleaseUrl = $script:Phone.TwrpUrl
@@ -151,6 +152,10 @@ $script:TwrpPath = $null
 $script:LkPath = $null
 $script:LkSha = $null
 $script:RomPath = $null
+# The ROM is a build with the 7.3 kernel: its system is inside a super partition.
+$script:RomMainline = $false
+# The zip of the ROM puts back the Google apps of the installed system by itself.
+$script:RomKeepsGapps = $false
 $script:GappsPath = $null
 $script:InstalledGapps = $false
 $script:BootSha = $null
@@ -805,12 +810,14 @@ function Resolve-Rom {
             if ($devices -and (($devices -split ',') -notcontains $Device)) {
                 Stop-Install "$name is for '$devices', not for the $PhoneName."
             }
+            $script:RomMainline = ($devices -split ',') -contains "$($Device)_mainline"
             if ($sdk -and [int]$sdk -lt $Phone.Sdk) {
                 Stop-Install "$name is an Android SDK $sdk build. This installer and its TWRP are for LineageOS $($Phone.Lineage) (Android $($Phone.Android), SDK $($Phone.Sdk))."
             }
         } else {
             Write-Warn 'The zip has no OTA metadata; device and Android version not checked.'
         }
+        $script:RomKeepsGapps = $null -ne $zip.GetEntry('backuptool.sh')
         $script:BootSize = [long]$boot.Length
         $s = $boot.Open()
         try { $script:BootSha = Get-Sha256Stream $s } finally { $s.Dispose() }
@@ -818,7 +825,9 @@ function Resolve-Rom {
         $zip.Dispose()
     }
     $script:RomPath = $path
-    Write-Ok "Flashable zip for $Device; boot.img $($script:BootSize) bytes."
+    $k = ''
+    if ($script:RomMainline) { $k = ', with the 7.3 kernel' }
+    Write-Ok "Flashable zip for $Device$k; boot.img $($script:BootSize) bytes."
 }
 
 function Resolve-Gapps {
@@ -1312,6 +1321,16 @@ function Invoke-Sideload([string]$Path, [string]$What, [string]$Duration) {
     Write-Ok "TWRP reports a successful installation of the $What."
 }
 
+# The zip of the build with the 7.3 kernel writes its own TWRP to the recovery partition.
+# The TWRP running now cannot open the system partition of that build, the new one can.
+function Restart-Twrp {
+    Write-Step 'Restarting into the TWRP that came with the ROM'
+    [void](Invoke-Adb @('reboot', 'recovery') 30)
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and (Get-AdbState) -eq 'recovery') { Start-Sleep -Seconds 1 }
+    Wait-Twrp -NeedOrs
+}
+
 function Test-BootPartition {
     Write-Step 'Checking the boot partition'
     $r = Invoke-Helper "boot-sha $($script:BootSize)" 180 -Quiet
@@ -1328,6 +1347,13 @@ function Test-InstalledSystem {
     $sdk = ''
     $los = ''
     $dev = ''
+    if ($r.Ok -and $r.Message -eq 'layout=super') {
+        if (-not $script:RomMainline) {
+            Stop-Install 'The phone has the build with the 7.3 kernel and this ROM has the 3.10 kernel. Going back needs the data formatted: use the Clean mode. Nothing was written; the phone is in TWRP.'
+        }
+        Write-Ok 'The phone has the build with the 7.3 kernel: data is kept.'
+        return
+    }
     if ($r.Ok) {
         foreach ($kv in ($r.Message -split ' ')) {
             if ($kv -match '^sdk=(.*)$') { $sdk = $Matches[1] }
@@ -1354,6 +1380,10 @@ function Test-InstalledSystem {
 # has them and no GApps zip is given, Android would not finish booting.
 function Test-GappsNeeded {
     if (-not $script:InstalledGapps -or $script:GappsPath) { return }
+    if ($script:RomKeepsGapps) {
+        Write-Info 'The zip of this ROM keeps the Google apps of the installed system.'
+        return
+    }
     if ($NoGapps) {
         Write-Warn 'The installed system has Google apps and -NoGapps was given: they are removed. Android may not boot until you install GApps again or format data.'
         return
@@ -1513,7 +1543,10 @@ function Invoke-Main {
     }
     Invoke-Sideload $script:RomPath 'ROM' 'about 4-5 minutes'
     Test-BootPartition
-    if ($script:GappsPath) { Invoke-Sideload $script:GappsPath 'Google apps (GApps)' 'about 2-3 minutes' }
+    if ($script:GappsPath) {
+        if ($script:RomMainline) { Restart-Twrp }
+        Invoke-Sideload $script:GappsPath 'Google apps (GApps)' 'about 2-3 minutes'
+    }
     Restart-Phone
     Write-Backups
 }

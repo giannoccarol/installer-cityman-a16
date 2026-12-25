@@ -235,7 +235,10 @@ cmd_check_provision() {
 }
 
 # Update mode: what is installed now (reads the system partition, read-only).
+# The build with the 7.3 kernel has a super partition there, which begins with
+# "gDla" at byte 4096: not every TWRP can look inside, so nothing else is read.
 cmd_installed_version() {
+    [ "$(dd if="$BYNAME/system" bs=4096 skip=1 count=1 2>/dev/null | head -c 4)" != gDla ] || ok layout=super
     mnt=/tmp/cityman-system
     mkdir -p "$mnt"
     umount "$mnt" 2>/dev/null

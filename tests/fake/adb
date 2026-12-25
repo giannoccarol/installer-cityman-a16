@@ -38,7 +38,11 @@ case "$1" in
             # Only works while adb sees the phone (every 4th 'adb devices').
             [ $(($(cat "$S/n-loop") % 4)) -eq 0 ] || { echo "adb: no devices/emulators found" >&2; exit 1; }
         fi
-        if [ "$2" = bootloader ]; then echo fastboot > "$S/state"; else echo off > "$S/state"; fi
+        case "${2:-}" in
+            bootloader) echo fastboot > "$S/state" ;;
+            recovery) echo 3 > "$S/countdown"; echo booting > "$S/state"; echo "reboot recovery" >> "$S/installed" ;;
+            *) echo off > "$S/state" ;;
+        esac
         exit 0 ;;
     sideload)
         [ "$state" = sideload ] || { echo "adb: sideload connection failed: no devices/emulators found" >&2; exit 1; }
