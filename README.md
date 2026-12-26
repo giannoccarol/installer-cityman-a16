@@ -3,8 +3,8 @@
 A Windows installer for two unofficial LineageOS ports:
 
 - **Lumia 950 XL**: LineageOS 23.2 (Android 16).
-- **Lumia 950**: LineageOS 24.0 (Android 17), first build of 2026-12-23. See
-  [Lumia 950 (talkman)](#lumia-950-talkman) before you start.
+- **Lumia 950**: LineageOS 24.0 (Android 17), on the 7.3 kernel since the build of
+  2026-12-26. See [Lumia 950 (talkman)](#lumia-950-talkman) before you start.
 
 This page describes the 950 XL, and the Lumia 950 section what is different there.
 
@@ -49,6 +49,8 @@ it in place of `twrp-talkman-a17.img`, and it keeps the Google apps of the phone
 itself: for an update leave `gapps\` empty. For a first installation put the package there as usual;
 the installer starts the new TWRP before it installs them. The Update mode takes the phone from the 3.10
 build to this one with the data kept. The way back needs the Clean mode, which erases the data.
+On a phone that build has been installed only from the Updater app of the 3.10 one so far. With this
+installer it has run on the fake phone of the tests.
 
 Without a ROM use `-PrepareOnly`: it does everything else, and the ROM can be installed later
 with the Clean mode.
