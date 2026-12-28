@@ -55,38 +55,32 @@ installer it has run on the fake phone of the tests.
 Without a ROM use `-PrepareOnly`: it does everything else, and the ROM can be installed later
 with the Clean mode.
 
-**Tested on one phone**, an RM-1104 (single SIM) with Windows 10 Mobile, on 2026-12-23: the
-first three steps below, up to the end of the provisioning, then a ROM over another one in
-Update mode, data kept. The first step was resumed once with `-Resume Modem`, after a fix to
-the TWRP. The very first ROM went in by hand from the TWRP, so step 4 has only run on the fake
-phone of the tests. LK shows its menu, starts Android, and starts TWRP with `fastboot boot` and
-from the `recovery` partition; in TWRP the screen, touch and adb work.
-The installer ran on Linux with PowerShell 7, so `installer.bat` on Windows has not been
-used with a Lumia 950 yet, and neither has the dual SIM RM-1118. If you try it, please
-report how it went.
+**Tested** on an RM-1104 (single SIM) with Windows 10 Mobile, on 2026-12-23: a full install up
+to the end of the provisioning, then a ROM over another one in Update mode, data kept. LK shows
+its menu, starts Android, and starts TWRP with `fastboot boot` and from the `recovery` partition;
+in TWRP the screen, touch and adb work. That time the installer ran on Linux with PowerShell 7
+and the full install used `-OfficialLk`: on a Lumia 950 the LK of this repository has so far
+started only from the `aboot` partition, not yet from EFIESP. A tester has since installed Android
+on a Lumia 950 from Windows. The dual SIM RM-1118 has not been tried. If you try it, please report
+how it went.
 
 | Option | What it does |
 |---|---|
 | `-PrepareOnly` with `-Mode Full` | everything but the ROM: LK, partitions, recovery, modem, provisioning. The phone is left in TWRP |
 | `-PrepareOnly` with `-Mode Update` | only replaces the LK in `aboot` |
-| `-OfficialLk` with `-Mode Full` | puts the official LK on EFIESP, to try the one in `lk\` in RAM first |
+| `-OfficialLk` with `-Mode Full` | puts the official LK on EFIESP instead of the one in `lk\`: only for a phone on which that one does not start. In fastboot its screen has START at the top |
 
 In TWRP the installer reads the SoC (`/sys/devices/soc0/soc_id`: 207 for the 950 XL, 251
 for the 950) and stops before erasing anything if it is not the chosen phone.
 
-First install on a Lumia 950 still on Windows, the way it was tested:
+First install on a Lumia 950 still on Windows: put the ROM and its `SHA256SUMS` in `rom\`, start
+`installer.bat`, choose **2** and then **1**. No option is needed. When the phone leaves Windows
+its screen shows the menu of the LK.
 
-1. `installer.bat -Device talkman -Mode Full -PrepareOnly -OfficialLk`
-2. From TWRP go to the bootloader (Reboot > Bootloader), then
-   `fastboot boot lk\talkman\lk2nd.img` (same code as the LK next to it, only in RAM): the
-   lk2nd menu must show up on screen and fastboot must answer.
-3. Only then `installer.bat -Device talkman -Mode Update -PrepareOnly`, which writes that
-   LK to `aboot`.
-4. With the ROM and its `SHA256SUMS` in `rom\`, `installer.bat -Device talkman -Mode Clean`
-   formats data and installs it.
-
-Without `-OfficialLk` the first step puts the LK of this repository on EFIESP straight away
-and the other two are not needed. Nobody has done it that way on a Lumia 950 yet.
+If the phone does not get to that menu and `fastboot devices` does not show it either, put the
+official LK on EFIESP instead, with `installer.bat -Device talkman -Mode Full -OfficialLk`. A phone
+that has the official LK gets the one of this repository with
+`installer.bat -Device talkman -Mode Update -PrepareOnly`, which changes nothing else.
 
 With this LK `adb reboot recovery` and `fastboot reboot recovery` start the TWRP in the
 `recovery` partition.

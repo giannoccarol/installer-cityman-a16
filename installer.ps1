@@ -99,13 +99,13 @@ $Profiles = @{
         Phone = 'Lumia 950 XL'; SocIds = '207'; Lineage = '23.2'; LineageMajor = '23'; Android = '16'; Sdk = 36
         OfficialCommit = '5c215fda5daf73866a93dfad3b6473253552dfe5'; OfficialBranch = 'cityman-temp'; Pin = 'official'
         Twrp = 'twrp-cityman-a16.img'; TwrpUrl = 'https://github.com/giannoccarol/android_device_msft_cityman/releases'
-        Lk = 'lk/emmc_appsboot.mbn'
+        Lk = 'lk/emmc_appsboot.mbn'; OfficialLk = 'in fastboot the screen stays black'
     }
     talkman = @{
         Phone = 'Lumia 950'; SocIds = '251'; Lineage = '24.0'; LineageMajor = '24'; Android = '17'; Sdk = 37
         OfficialCommit = 'be3ed2323e6ab020e9f4e22e21d6f8b32c8b2341'; OfficialBranch = 'main'; Pin = 'official-talkman'
         Twrp = 'twrp-talkman-a17.img'; TwrpUrl = 'https://github.com/giannoccarol/android_device_msft_talkman/releases'
-        Lk = 'lk/talkman/emmc_appsboot.mbn'
+        Lk = 'lk/talkman/emmc_appsboot.mbn'; OfficialLk = 'in fastboot the screen has START at the top'
     }
 }
 # Everything that depends on the phone; called again when it is chosen in the menu.
@@ -892,7 +892,7 @@ function Resolve-Lk {
         # Checked by Resolve-Official.
         $script:LkPath = Get-OfficialFile 'DATA/emmc_appsboot.mbn'
         $script:LkSha = Get-Sha256File $script:LkPath
-        Write-Ok "Official LK (black screen in fastboot): $($script:LkPath)"
+        Write-Ok "Official LK ($($script:Phone.OfficialLk)): $($script:LkPath)"
         return
     }
     $path = Join-Parts (@($Root) + $LkRel.Split('/'))
@@ -1093,7 +1093,8 @@ function Install-Efiesp {
     Write-Step 'Reboot the phone into LK'
     Write-Info '1. Eject the phone''s drives in Windows (Safely Remove Hardware).'
     Write-Info '2. Hold the power key until the phone restarts (about 10 seconds).'
-    Write-Info '3. The phone prints some text, then shows the LK menu (fastboot). With the official LK the screen goes black.'
+    if ($OfficialLk) { Write-Info "3. The phone prints some text, then starts the official LK: $($script:Phone.OfficialLk)." }
+    else { Write-Info '3. The phone prints some text, then shows the LK menu (fastboot).' }
     Write-Info "   If Device Manager shows an unknown 'Android' device, install the Android USB driver: $UsbDriverUrl"
     if (-not (Wait-Fastboot 900 'Waiting for the phone in fastboot (LK)...')) {
         Stop-Install ('The phone did not appear in fastboot within 15 minutes. EFIESP is prepared: once the phone is in LK, run: ' + (Get-ResumeCommand 'Partition'))

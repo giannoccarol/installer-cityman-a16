@@ -8,9 +8,7 @@ LK2ND_BUNDLE_DTB=msm8992-msft-talkman.dtb, LK2ND_DISPLAY=duke_wqhd_dualdsi_cmd.
 
 Tested on an RM-1104 on 2026-12-23: lk2nd.img (same code, in this folder) in RAM, then
 emmc_appsboot.mbn in aboot. The menu, fastboot and the start of TWRP and Android work. On a
-normal boot the logo of the UEFI stays on the screen until the boot animation. On another
-Lumia 950 do the same: put the official LK on EFIESP (-OfficialLk), start lk2nd.img with
-"fastboot boot", and write emmc_appsboot.mbn to aboot only if the menu shows up
-(-Mode Update -PrepareOnly).
+normal boot the logo of the UEFI stays on the screen until the boot animation. lk2nd.img can
+still be used to look at the menu before writing anything: "fastboot boot lk2nd.img".
 
 Do not mix it with ../emmc_appsboot.mbn, which is for the Lumia 950 XL.
