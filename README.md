@@ -281,6 +281,9 @@ SHA-256 in `checksums.sha256`, or from TWRP mount `aboot` (vfat) and copy the of
   session. Leave the phone in TWRP, download the installer again and run
   `installer.bat -Mode Full -Resume Modem`: with the phone still in TWRP it checks the
   partitions and LK (and copies LK again if needed) before rebooting.
+- The drive to select is the one Windows calls EFIESP. With MainOS, which has the same
+  folders, the installer stops: files written there do nothing and the phone would keep
+  starting Windows.
 - Confirmation words are case-sensitive: type `YES`, `ERASE`, `FULL` in capitals. A full
   install on a phone whose EFIESP already has LK warns first: that phone has had Android,
   and Clean or Update is usually what you want.

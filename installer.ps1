@@ -1017,6 +1017,12 @@ function Select-EfiEsp {
     return (Read-Answer '    Path of the phone''s EFIESP drive (for example E:\)')
 }
 
+# Label of a whole drive ("F:\"); nothing for a folder, or when Windows does not tell.
+function Get-DriveLabel([string]$Path) {
+    if ($Path -notmatch '^([A-Za-z]):\\?$') { return $null }
+    try { return (Get-Volume -DriveLetter $Matches[1] -ErrorAction Stop).FileSystemLabel } catch { return $null }
+}
+
 function Install-Efiesp {
     Write-Step 'Developer Menu, boot shim and LK on EFIESP (official installer step)'
     Write-Info 'In WPInternals, switch the phone to mass storage mode. Windows shows the phone''s'
@@ -1026,6 +1032,13 @@ function Install-Efiesp {
     if (-not $efi) { Stop-Install 'No EFIESP folder selected.' }
     if (-not (Test-Path -LiteralPath $efi -PathType Container)) { Stop-Install "Folder not found: $efi" }
     $efi = Get-FullPath $efi
+    # MainOS has the same folders as EFIESP, but the phone does not start from it: files
+    # written there change nothing and the phone goes on starting Windows.
+    $label = Get-DriveLabel $efi
+    if ($label -eq 'MainOS') {
+        Stop-Install "$efi is the phone's MainOS drive, not EFIESP: with the files there the phone would keep starting Windows. Nothing was written. Run the installer again and select the drive called EFIESP."
+    }
+    if ($label -and $label -ne 'EFIESP') { Write-Warn "The drive label is '$label', not EFIESP." }
     $bcd = Join-Parts @($efi, 'EFI', 'Microsoft', 'BOOT', 'BCD')
     $bootDir = Join-Parts @($efi, 'Windows', 'System32', 'BOOT')
     if (-not (Test-Path -LiteralPath $bcd -PathType Leaf)) {
@@ -1041,15 +1054,6 @@ function Install-Efiesp {
         Write-Info '(erases all data) or Update (keeps data) instead.'
         Write-Info "If an earlier full install stopped after this step, run: $(Get-ResumeCommand 'Partition')"
         Confirm-Word 'Run the full install anyway (EFIESP, Android partitions and provisioning are done again)?' 'FULL' 'Stopped: nothing was written. Run the installer again and choose Clean or Update.'
-    }
-    if (Test-IsWindows) {
-        try {
-            $rootPath = [System.IO.Path]::GetPathRoot($efi)
-            if ($rootPath -match '^([A-Za-z]):\\$' -and $efi.TrimEnd('\') -eq $rootPath.TrimEnd('\')) {
-                $label = (Get-Volume -DriveLetter $Matches[1]).FileSystemLabel
-                if ($label -and $label -ne 'EFIESP') { Write-Warn "The drive label is '$label', not EFIESP." }
-            }
-        } catch { }
     }
 
     $copies = @(
